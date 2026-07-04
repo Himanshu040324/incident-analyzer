@@ -6,7 +6,8 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "consumer": "node src/consumer.js",
-    "api": "node src/server.js"
+    "api": "node src/server.js",
+    "anomaly": "node src/anomalyDetector.js"
   },
   "keywords": [],
   "author": "",
@@ -14,9 +15,12 @@
   "type": "commonjs",
   "dependencies": {
     "@elastic/elasticsearch": "^8.19.1",
+    "axios": "^1.18.1",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
-    "kafkajs": "^2.2.4"
+    "ioredis": "^5.11.1",
+    "kafkajs": "^2.2.4",
+    "mongodb": "^7.4.0"
   }
 }
