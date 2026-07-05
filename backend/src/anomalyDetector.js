@@ -66,4 +66,4 @@ async function run() {
   });
 }
 
-run().catch(console.error);
+module.exports = { run };

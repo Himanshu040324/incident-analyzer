@@ -5,6 +5,8 @@ const { getDb } = require('./config/mongo');
 
 const DEDUP_TTL = Number(process.env.DEDUP_TTL_SECONDS || 300);
 
+const { getIo } = require('./socket');
+
 function buildFingerprint(alert) {
   const key = `${alert.service}:${alert.errorType}:${alert.severity}`;
   return crypto.createHash('md5').update(key).digest('hex');
@@ -58,7 +60,7 @@ async function createIncident(alert, fingerprint) {
   });
 }
 
-async function fireAlert(alert) {
+async function fireAlert(alert, fingerprint) {
   console.log(`🚨 [ALERT] ${alert.service} — ${alert.errorType} (${alert.severity})`);
 
   try {
@@ -68,6 +70,10 @@ async function fireAlert(alert) {
   } catch (err) {
     console.error('❌ Slack post failed:', err.message);
   }
+
+  try {
+    getIo().emit('new-incident', { ...alert, fingerprint });
+  } catch (e) {}
 }
 
 module.exports = { processAlert, buildFingerprint };
