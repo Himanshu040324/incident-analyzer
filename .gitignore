@@ -3,3 +3,12 @@ node_modules/
 dist/
 
 # Link - https://claude.ai/share/103db2e3-ff64-447d-95e1-670ea22a41d8
+
+# Terminal 1
+docker compose up -d
+# Terminal 2
+node simulator/index.js
+# Terminal 3 (now runs everything — API, sockets, ES consumer, anomaly detector)
+node backend/src/server.js
+# Terminal 4
+cd frontend && npm run devc

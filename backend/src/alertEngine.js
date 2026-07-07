@@ -52,10 +52,12 @@ async function createIncident(alert, fingerprint) {
     errorType: alert.errorType,
     severity: alert.severity,
     message: alert.message,
-    firstSeenAt: alert.timestamp,
+    firstSeenAt: new Date(alert.timestamp),
+    acknowledgedAt: null,
+    resolvedAt: null,
     count: alert.count,
     traceIds: alert.traceIds,
-    status: 'open',
+    status: "open",
     createdAt: new Date(),
   });
 }
