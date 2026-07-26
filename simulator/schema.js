@@ -1,5 +1,7 @@
+// import 
 const crypto = require("crypto");
 
+// all micro services in system (on the microservices logs/errors occurs)
 const SERVICES = {
   "order-service": {
     errors: [

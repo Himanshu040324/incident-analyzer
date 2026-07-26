@@ -1,10 +1,8 @@
+// imports
 const { Kafka } = require("kafkajs");
-const {
-  generateLog,
-  generateTraceId,
-  SERVICES,
-} = require("./schema");
+const { generateLog, generateTraceId, SERVICES } = require("./schema");
 
+// Kafka
 const kafka = new Kafka({
   brokers: ["localhost:9092"],
 });
@@ -15,27 +13,29 @@ const serviceNames = Object.keys(SERVICES);
 
 let chaosMode = false;
 
-// Pick log level based on current mode
+// -----------------------------
+// Pick log level
+// -----------------------------
 function pickLevel() {
   const rand = Math.random();
 
   if (chaosMode) {
-    // 70% ERROR, 20% WARN, 10% INFO
     if (rand < 0.7) return "ERROR";
     if (rand < 0.9) return "WARN";
     return "INFO";
   }
 
-  // 5% ERROR, 15% WARN, 80% INFO
   if (rand < 0.05) return "ERROR";
   if (rand < 0.2) return "WARN";
   return "INFO";
 }
 
-// Enable chaos mode for 30 seconds
+// -----------------------------
+// Chaos Mode
+// -----------------------------
 function startChaosMode() {
   if (chaosMode) {
-    console.log("⚠️ Chaos mode is already running.");
+    console.log("⚠️ Chaos mode already running.");
     return;
   }
 
@@ -48,7 +48,6 @@ function startChaosMode() {
   }, 30000);
 }
 
-// Press ENTER to enable chaos mode
 process.stdin.resume();
 process.stdin.setEncoding("utf8");
 
@@ -58,6 +57,9 @@ process.stdin.on("data", () => {
   startChaosMode();
 });
 
+// -----------------------------
+// Connect Producer
+// -----------------------------
 async function connectProducer() {
   while (true) {
     try {
@@ -65,47 +67,105 @@ async function connectProducer() {
       console.log("✅ Connected to Kafka");
       break;
     } catch (err) {
-      console.error(
-        "❌ Kafka not available. Retrying in 5 seconds..."
-      );
-      await new Promise((resolve) => setTimeout(resolve, 5000));
+      console.log("❌ Kafka unavailable. Retrying...");
+      await new Promise((r) => setTimeout(r, 5000));
     }
   }
 }
 
+// -----------------------------
+// Publish one log
+// -----------------------------
+async function publishLog(log) {
+  await producer.send({
+    topic: "logs.raw",
+    messages: [
+      {
+        key: log.service,
+        value: JSON.stringify(log),
+      },
+    ],
+  });
+
+  console.log(`[${log.level}] ${log.service} -> ${log.message} (${log.traceId.slice(0,8)})`);
+}
+
+// -----------------------------
+// Generate ONE distributed request
+// -----------------------------
+async function generateRequestFlow() {
+
+  // Every request gets ONE trace id
+  const traceId = generateTraceId();
+
+  // Random path length (2-4 services)
+  const flowLength = Math.floor(Math.random() * 3) + 2;
+
+  // Shuffle services
+  const shuffled = [...serviceNames].sort(() => Math.random() - 0.5);
+
+  const selectedServices = shuffled.slice(0, flowLength);
+
+  let firstErrorOccurred = false;
+
+  for (const service of selectedServices) {
+
+    let level;
+
+    if (chaosMode) {
+
+      // First service fails most often
+      if (!firstErrorOccurred && Math.random() < 0.8) {
+        level = "ERROR";
+        firstErrorOccurred = true;
+      }
+
+      // Downstream services fail because upstream failed
+      else if (firstErrorOccurred && Math.random() < 0.7) {
+        level = "ERROR";
+      }
+
+      else {
+        level = Math.random() < 0.5 ? "WARN" : "INFO";
+      }
+
+    } else {
+      level = pickLevel();
+    }
+
+    const log = generateLog(service, level, traceId);
+
+    await publishLog(log);
+
+    // Small delay between services
+    await new Promise((r) =>
+      setTimeout(r, Math.floor(Math.random() * 300) + 150)
+    );
+  }
+}
+
+// -----------------------------
+// Main
+// -----------------------------
 async function run() {
+
   await connectProducer();
 
   console.log("🚀 Simulator started...\n");
 
   setInterval(async () => {
-    const service =
-      serviceNames[Math.floor(Math.random() * serviceNames.length)];
-
-    const level = pickLevel();
-
-    const traceId = generateTraceId();
-
-    const log = generateLog(service, level, traceId);
 
     try {
-      await producer.send({
-        topic: "logs.raw",
-        messages: [
-          {
-            key: log.service,
-            value: JSON.stringify(log),
-          },
-        ],
-      });
 
-      console.log(
-        `[${log.level}] ${log.service} -> ${log.message}`
-      );
+      await generateRequestFlow();
+
     } catch (err) {
+
       console.error("Kafka send failed:", err.message);
+
     }
-  }, 500);
+
+  }, 1000);
 }
 
 run();

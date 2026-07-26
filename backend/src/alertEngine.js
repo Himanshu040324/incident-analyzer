@@ -1,3 +1,4 @@
+// import
 const crypto = require('crypto');
 const redisClient = require('./config/redis');
 const axios = require('axios');
@@ -6,6 +7,8 @@ const { getDb } = require('./config/mongo');
 const DEDUP_TTL = Number(process.env.DEDUP_TTL_SECONDS || 300);
 
 const { getIo } = require('./socket');
+const { linkCausalIncidents } = require("./causalLinker");
+
 
 function buildFingerprint(alert) {
   const key = `${alert.service}:${alert.errorType}:${alert.severity}`;
@@ -33,20 +36,27 @@ async function processAlert(alert) {
   await fireAlert(alert, fingerprint);
 
   // SET + EXPIRE atomically — avoids the crash-between-two-commands race condition
-  await redisClient.set(redisKey, JSON.stringify({
-    firedAt: Date.now(),
-    service: alert.service,
-    errorType: alert.errorType,
-  }), 'EX', DEDUP_TTL);
+  await redisClient.set(
+    redisKey,
+    JSON.stringify({
+      firedAt: Date.now(),
+      service: alert.service,
+      errorType: alert.errorType,
+    }),
+    "EX",
+    DEDUP_TTL
+  );
 
-  await createIncident(alert, fingerprint);
+  const savedIncident = await createIncident(alert, fingerprint);
+
+  await linkCausalIncidents(savedIncident);
 }
 
-
-// step 6 
+// Step 6
 async function createIncident(alert, fingerprint) {
   const db = getDb();
-  await db.collection('incidents').insertOne({
+
+  const incident = {
     fingerprint,
     service: alert.service,
     errorType: alert.errorType,
@@ -56,10 +66,17 @@ async function createIncident(alert, fingerprint) {
     acknowledgedAt: null,
     resolvedAt: null,
     count: alert.count,
-    traceIds: alert.traceIds,
+    traceIds: alert.traceIds || [],
     status: "open",
     createdAt: new Date(),
-  });
+  };
+
+  const result = await db.collection("incidents").insertOne(incident);
+
+  return {
+    _id: result.insertedId,
+    ...incident,
+  };
 }
 
 async function fireAlert(alert, fingerprint) {

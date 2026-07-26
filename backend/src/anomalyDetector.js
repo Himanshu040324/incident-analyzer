@@ -1,3 +1,4 @@
+// import
 const { Kafka } = require("kafkajs");
 const { processAlert } = require("./alertEngine");
 const { connectMongo } = require("./config/mongo");
@@ -18,7 +19,6 @@ function pruneOld(entries, now) {
 async function run() {
   // Connect to MongoDB before processing alerts
   await connectMongo();
-
   await consumer.connect();
   await consumer.subscribe({ topic: "logs.raw", fromBeginning: false });
 

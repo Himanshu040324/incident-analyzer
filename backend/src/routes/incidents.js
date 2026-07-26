@@ -314,4 +314,121 @@ router.get("/analytics/summary", async (req, res) => {
   }
 });
 
+// GET /api/incidents/:id/graph
+router.get("/incidents/:id/graph", async (req, res) => {
+  try {
+    if (!ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({
+        error: "Invalid incident ID",
+      });
+    }
+
+    const db = getDb();
+    const startId = new ObjectId(req.params.id);
+
+    // Verify incident exists
+    const startIncident = await db.collection("incidents").findOne({
+      _id: startId,
+    });
+
+    if (!startIncident) {
+      return res.status(404).json({
+        error: "Incident not found",
+      });
+    }
+
+    const visited = new Set([String(startId)]);
+    const queue = [startId];
+
+    const edges = [];
+    const edgeSet = new Set();
+
+    // Breadth-First Search (BFS)
+    while (queue.length) {
+      const currentId = queue.shift();
+
+      const links = await db
+        .collection("incident_links")
+        .find({
+          $or: [
+            { sourceIncidentId: currentId },
+            { targetIncidentId: currentId },
+          ],
+        })
+        .toArray();
+
+      for (const link of links) {
+        const edgeKey = `${link.sourceIncidentId}-${link.targetIncidentId}`;
+
+        if (!edgeSet.has(edgeKey)) {
+          edgeSet.add(edgeKey);
+          edges.push(link);
+        }
+
+        for (const neighborId of [
+          link.sourceIncidentId,
+          link.targetIncidentId,
+        ]) {
+          const id = String(neighborId);
+
+          if (!visited.has(id)) {
+            visited.add(id);
+            queue.push(neighborId);
+          }
+        }
+      }
+    }
+
+    const nodes = await db
+      .collection("incidents")
+      .find({
+        _id: {
+          $in: [...visited].map((id) => new ObjectId(id)),
+        },
+      })
+      .toArray();
+
+    // Sort chronologically
+    nodes.sort(
+      (a, b) => new Date(a.firstSeenAt) - new Date(b.firstSeenAt)
+    );
+
+    // Root cause = node with no incoming edge
+    const incoming = new Set(
+      edges.map((e) => String(e.targetIncidentId))
+    );
+
+    const rootNode =
+      nodes.find((n) => !incoming.has(String(n._id))) ||
+      startIncident;
+
+    res.json({
+      nodes: nodes.map((n) => ({
+        id: String(n._id),
+        service: n.service,
+        errorType: n.errorType,
+        severity: n.severity,
+        status: n.status,
+        count: n.count,
+        firstSeenAt: n.firstSeenAt,
+      })),
+
+      edges: edges.map((e) => ({
+        source: String(e.sourceIncidentId),
+        target: String(e.targetIncidentId),
+        traceId: e.traceId,
+        delayMs: e.delayMs,
+      })),
+
+      rootId: String(rootNode._id),
+    });
+  } catch (err) {
+    console.error("Graph API Error:", err);
+
+    res.status(500).json({
+      error: "Failed to build incident graph",
+    });
+  }
+});
+
 module.exports = router;

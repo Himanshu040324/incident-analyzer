@@ -1,9 +1,8 @@
+// imports
 const { Kafka } = require("kafkajs");
 const { esClient, INDEX_NAME, ensureIndex } = require("./config/elasticsearch");
-
 const kafka = new Kafka({ brokers: ["localhost:9092"] });
 const consumer = kafka.consumer({ groupId: "es-indexer-group" });
-
 const { getIo } = require("./socket");
 
 async function run() {

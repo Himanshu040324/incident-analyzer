@@ -11,4 +11,4 @@ node simulator/index.js
 # Terminal 3 (now runs everything — API, sockets, ES consumer, anomaly detector)
 node backend/src/server.js
 # Terminal 4
-cd frontend && npm run devc
+cd frontend && npm run dev
