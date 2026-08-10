@@ -12,3 +12,10 @@ node simulator/index.js
 node backend/src/server.js
 # Terminal 4
 cd frontend && npm run dev
+
+
+SearchFilters    ← Phase 3
+LogFeed          ← Phase 4
+IncidentsPanel   ← Phase 5
+IncidentDrawer   ← Phase 6
+RootCauseGraph   ← Phase 7

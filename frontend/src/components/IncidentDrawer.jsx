@@ -2,6 +2,34 @@ import { useEffect, useState } from "react";
 import axios from "axios";
 import RootCauseGraph from "./RootCauseGraph";
 
+const SEVERITY_STYLES = {
+  CRITICAL: {
+    text: "text-error",
+    background: "bg-error/10",
+    border: "border-error/30",
+  },
+  ERROR: {
+    text: "text-error",
+    background: "bg-error/10",
+    border: "border-error/30",
+  },
+  WARNING: {
+    text: "text-warning",
+    background: "bg-warning/10",
+    border: "border-warning/30",
+  },
+  WARN: {
+    text: "text-warning",
+    background: "bg-warning/10",
+    border: "border-warning/30",
+  },
+  INFO: {
+    text: "text-info",
+    background: "bg-info/10",
+    border: "border-info/30",
+  },
+};
+
 export default function IncidentDrawer({ incident, onClose }) {
   const [detail, setDetail] = useState(null);
   const [showGraph, setShowGraph] = useState(false);
@@ -11,6 +39,7 @@ export default function IncidentDrawer({ incident, onClose }) {
 
     // Reset to details view whenever a new incident is selected
     setShowGraph(false);
+    setDetail(null);
 
     axios
       .get(`http://localhost:4000/api/incidents/${incident._id}`)
@@ -18,74 +47,243 @@ export default function IncidentDrawer({ incident, onClose }) {
         setDetail(res.data);
       })
       .catch((err) => {
-        console.error(err);
+        console.error("Failed to fetch incident details:", err);
       });
   }, [incident]);
 
   if (!incident) return null;
 
+  const severity = SEVERITY_STYLES[incident.severity] || SEVERITY_STYLES.INFO;
+
   return (
     <div
-      style={{
-        position: "fixed",
-        right: 0,
-        top: 0,
-        width: 400,
-        height: "100%",
-        background: "#1a1a1a",
-        padding: 16,
-        color: "#fff",
-        overflowY: "auto",
-      }}
+      className="
+        fixed
+        inset-y-0
+        right-0
+        z-50
+        flex
+        w-full
+        max-w-md
+        flex-col
+        border-l
+        border-border
+        bg-surface
+        shadow-2xl
+      "
     >
-      <button onClick={onClose}>✕ Close</button>
+      {/* =====================================================
+          Header
+          ===================================================== */}
+      <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-4">
+        <div>
+          <h2 className="text-sm font-semibold text-primary">
+            {showGraph ? "Root Cause Analysis" : "Incident Details"}
+          </h2>
 
-      {!showGraph ? (
-        <>
-          <h3>{incident.service}</h3>
-
-          <p>{incident.errorType}</p>
-
-          <p>
-            <strong>Severity:</strong> {incident.severity}
+          <p className="text-[11px] text-muted">
+            {showGraph
+              ? "Incident relationship graph"
+              : "Production incident investigation"}
           </p>
+        </div>
 
-          <p>
-            <strong>First seen:</strong>{" "}
-            {new Date(incident.firstSeenAt).toLocaleString()}
-          </p>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close incident drawer"
+          className="
+            flex
+            h-8
+            w-8
+            items-center
+            justify-center
+            rounded-md
+            text-lg
+            text-muted
+            transition-colors
+            hover:bg-surface-hover
+            hover:text-primary
+          "
+        >
+          ×
+        </button>
+      </div>
 
-          <p>
-            <strong>Suppressed count:</strong>{" "}
-            {detail?.suppressedCount ?? "..."}
-          </p>
+      {/* =====================================================
+          Content
+          ===================================================== */}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {!showGraph ? (
+          <div className="p-4">
+            {/* Severity */}
+            <div
+              className={`
+                mb-4
+                rounded-md
+                border
+                ${severity.border}
+                ${severity.background}
+                px-3
+                py-2
+              `}
+            >
+              <span
+                className={`
+                  text-xs
+                  font-semibold
+                  uppercase
+                  tracking-wide
+                  ${severity.text}
+                `}
+              >
+                {incident.severity}
+              </span>
+            </div>
 
-          <p>
-            <strong>Sample Trace IDs</strong>
-          </p>
+            {/* Main incident information */}
+            <section className="mb-6">
+              <p className="mb-1 text-xs font-medium text-muted">Service</p>
 
-          <ul>
-            {incident.traceIds?.map((id) => (
-              <li key={id}>{id}</li>
-            ))}
-          </ul>
+              <h3 className="text-base font-semibold text-primary">
+                {incident.service}
+              </h3>
 
-          <button style={{ marginTop: 20 }} onClick={() => setShowGraph(true)}>
-            View Root Cause Graph
-          </button>
-        </>
-      ) : (
-        <>
-          <button
-            style={{ marginBottom: 12 }}
-            onClick={() => setShowGraph(false)}
-          >
-            ← Back
-          </button>
+              <p className="mt-2 text-sm leading-6 text-secondary">
+                {incident.errorType}
+              </p>
+            </section>
 
-          <RootCauseGraph incidentId={incident._id} />
-        </>
-      )}
+            {/* Incident metadata */}
+            <section className="border-t border-border-subtle pt-4">
+              <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted">
+                Incident Details
+              </h4>
+
+              <div className="space-y-3">
+                <DetailRow
+                  label="First seen"
+                  value={
+                    incident.firstSeenAt
+                      ? new Date(incident.firstSeenAt).toLocaleString()
+                      : "—"
+                  }
+                />
+
+                <DetailRow
+                  label="Suppressed count"
+                  value={detail?.suppressedCount ?? "..."}
+                />
+              </div>
+            </section>
+
+            {/* Trace IDs */}
+            <section className="mt-6 border-t border-border-subtle pt-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h4 className="text-xs font-semibold uppercase tracking-wide text-muted">
+                  Sample Trace IDs
+                </h4>
+
+                <span className="text-[11px] text-muted">
+                  {incident.traceIds?.length || 0}
+                </span>
+              </div>
+
+              {incident.traceIds?.length ? (
+                <div className="space-y-1.5">
+                  {incident.traceIds.map((id, index) => (
+                    <div
+                      key={`${id}-${index}`}
+                      className="
+                        overflow-hidden
+                        rounded-md
+                        border
+                        border-border-subtle
+                        bg-app
+                        px-3
+                        py-2
+                        font-mono
+                        text-[11px]
+                        text-secondary
+                      "
+                    >
+                      <span className="mr-2 text-muted">{index + 1}.</span>
+
+                      {id}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted">No trace IDs available.</p>
+              )}
+            </section>
+
+            {/* Root cause action */}
+            <section className="mt-6 border-t border-border-subtle pt-4">
+              <button
+                type="button"
+                onClick={() => setShowGraph(true)}
+                className="
+                  flex
+                  w-full
+                  items-center
+                  justify-between
+                  rounded-md
+                  border
+                  border-border
+                  bg-surface
+                  px-3
+                  py-2.5
+                  text-left
+                  text-sm
+                  font-medium
+                  text-primary
+                  transition-colors
+                  hover:bg-surface-hover
+                "
+              >
+                <span>View Root Cause Graph</span>
+
+                <span className="text-muted">→</span>
+              </button>
+            </section>
+          </div>
+        ) : (
+          <div className="flex min-h-full flex-col">
+            {/* Graph toolbar */}
+            <div className="shrink-0 border-b border-border-subtle px-4 py-3">
+              <button
+                type="button"
+                onClick={() => setShowGraph(false)}
+                className="
+                  text-xs
+                  font-medium
+                  text-secondary
+                  transition-colors
+                  hover:text-primary
+                "
+              >
+                ← Back to incident
+              </button>
+            </div>
+
+            {/* Root cause graph */}
+            <div className="min-h-0 flex-1 p-3">
+              <RootCauseGraph incidentId={incident._id} />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DetailRow({ label, value }) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <span className="shrink-0 text-xs text-muted">{label}</span>
+
+      <span className="text-right text-xs text-secondary">{value}</span>
     </div>
   );
 }
