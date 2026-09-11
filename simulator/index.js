@@ -165,7 +165,7 @@ async function run() {
 
     }
 
-  }, 1000);
+  }, 500);
 }
 
 run();
