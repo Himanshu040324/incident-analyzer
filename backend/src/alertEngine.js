@@ -1,5 +1,4 @@
 // import
-const crypto = require('crypto');
 const redisClient = require('./config/redis');
 const axios = require('axios');
 const { getDb } = require('./config/mongo');
@@ -10,12 +9,8 @@ const DEDUP_TTL = config.detector.dedupTtlSeconds;
 
 const { getIo } = require('./socket');
 const { linkCausalIncidents } = require("./causalLinker");
+const { buildFingerprint } = require("./fingerprint");
 
-
-function buildFingerprint(alert) {
-  const key = `${alert.service}:${alert.errorType}:${alert.severity}`;
-  return crypto.createHash('md5').update(key).digest('hex');
-}
 
 // step 5
 async function incrementSuppressionCounter(fingerprint) {
@@ -98,7 +93,9 @@ async function fireAlert(alert, fingerprint) {
 
   try {
     getIo().emit('new-incident', { ...alert, fingerprint });
-  } catch (e) {}
+  } catch (err) {
+    logger.debug({ err: err.message }, 'socket not initialised; skipping new-incident emit');
+  }
 }
 
 module.exports = { processAlert, buildFingerprint };

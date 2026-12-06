@@ -1,5 +1,7 @@
 # Production Incident Analyzer
 
+[![CI](https://github.com/Himanshu040324/incident-analyzer/actions/workflows/ci.yml/badge.svg)](https://github.com/Himanshu040324/incident-analyzer/actions/workflows/ci.yml)
+
 A log-ingestion and incident-detection pipeline for distributed services. Services emit logs into Kafka; the backend indexes them in Elasticsearch, detects error bursts, deduplicates alerts, opens incidents in MongoDB, links related incidents by trace, and shows it all on a live React dashboard.
 
 > **Status:** working end-to-end on a local, simulated workload. It is a learning/portfolio project under active hardening, not production software. See [Known limitations](#known-limitations) and [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md).
@@ -58,13 +60,17 @@ incident-analyzer/
 │   └── src/
 │       ├── server.js           # Express + Socket.IO; also starts indexer + detector
 │       ├── consumer.js         # Kafka -> Elasticsearch indexer
-│       ├── anomalyDetector.js  # sliding-window burst detector
+│       ├── anomalyDetector.js  # Kafka consumer that feeds the detector
+│       ├── windowCounter.js    # pure sliding-window logic (unit-tested)
+│       ├── fingerprint.js      # alert identity for dedup (unit-tested)
 │       ├── alertEngine.js      # dedup, Slack, incident creation
 │       ├── causalLinker.js     # trace-based incident linking (heuristic)
 │       ├── logger.js           # pino logger
 │       ├── socket.js           # Socket.IO instance holder
 │       ├── config/             # env.js (validated config), mongo, redis, elasticsearch, topics
 │       └── routes/             # logs.js, incidents.js (incidents + analytics + graph)
+├── backend/test/               # Jest unit tests
+├── .github/workflows/ci.yml    # lint + test + build on every push/PR
 ├── frontend/                   # React dashboard (src/components/*)
 ├── simulator/                  # Kafka log producer with trace-correlated flows + chaos mode
 ├── docker-compose.yml          # infrastructure only
@@ -100,6 +106,16 @@ cd frontend && npm run dev      # http://localhost:5173
 
 Elasticsearch needs a minute to become ready on first start.
 
+## Tests and CI
+
+```bash
+cd backend && npm test        # Jest unit tests (no infrastructure needed)
+cd backend && npm run lint
+cd frontend && npm run lint && npm run build
+```
+
+GitHub Actions runs the same commands on every push to `master` and on every pull request. Coverage today is the pure detector logic and fingerprinting; the alert/incident lifecycle and API routes get tests in the next phase.
+
 ## Configuration
 
 All backend settings are read once in [`backend/src/config/env.js`](backend/src/config/env.js), validated at startup (a malformed value fails fast), and documented in [`backend/.env.example`](backend/.env.example): Kafka brokers/topic/groups, Elasticsearch URL/index, Mongo URI/DB, Redis host/port, API port, CORS origin, detector window/threshold/dedup TTL, log level, and the optional Slack webhook. The simulator honours `KAFKA_BROKERS` and `KAFKA_TOPIC`; the frontend honours `VITE_API_URL`.
@@ -130,7 +146,7 @@ Stated plainly, because they matter more than the feature list:
 - **`PATCH /api/incidents/:id` is not usable yet:** the API does not parse JSON bodies. Even once it does, it is a read-then-write and can race.
 - **One process does everything,** and logs are indexed one at a time with no retry or dead-letter handling, so the "scalable" parts of the design are not yet exercised.
 - **No authentication, no pagination, no input validation** on the API; CORS is limited to one configured origin.
-- **No automated tests or CI.**
+- **Test coverage is thin:** only the window counter and fingerprint are unit-tested. The dedup, incident lifecycle, API routes and linker have no tests yet, and there are no integration tests.
 - **Dashboard gaps:** no UI yet for acknowledging/resolving incidents, MTTR, or analytics; the header's "Connected" indicator is static.
 
 These are the targets of [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md).

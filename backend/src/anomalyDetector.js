@@ -1,6 +1,7 @@
 // import
 const { Kafka } = require("kafkajs");
 const { processAlert } = require("./alertEngine");
+const { createWindowCounter, buildAlert } = require("./windowCounter");
 const { connectMongo } = require("./config/mongo");
 const config = require("./config/env");
 const logger = require("./logger");
@@ -11,12 +12,10 @@ const consumer = kafka.consumer({ groupId: config.kafka.detectorGroupId });
 const WINDOW_MS = config.detector.windowMs;
 const ERROR_THRESHOLD = config.detector.errorThreshold;
 
-// service -> array of { time, message, traceId, level }
-const errorWindows = new Map();
-
-function pruneOld(entries, now) {
-  return entries.filter((e) => now - e.time <= WINDOW_MS);
-}
+const windowCounter = createWindowCounter({
+  windowMs: WINDOW_MS,
+  threshold: ERROR_THRESHOLD,
+});
 
 async function run() {
   // Connect to MongoDB before processing alerts
@@ -35,34 +34,10 @@ async function run() {
       // Only consider ERROR and CRITICAL logs
       if (log.level !== "ERROR" && log.level !== "CRITICAL") return;
 
-      const now = Date.now();
+      const { entries, exceeded } = windowCounter.record(log.service, log);
 
-      const existing = errorWindows.get(log.service) || [];
-      const pruned = pruneOld(existing, now);
-
-      pruned.push({
-        time: now,
-        message: log.message,
-        traceId: log.traceId,
-        level: log.level,
-      });
-
-      errorWindows.set(log.service, pruned);
-
-      if (pruned.length > ERROR_THRESHOLD) {
-        const alert = {
-          service: log.service,
-          errorType: log.message, // Message acts as error type
-          severity: pruned.some((e) => e.level === "CRITICAL")
-            ? "CRITICAL"
-            : "WARNING",
-          message: log.message,
-          timestamp: new Date().toISOString(),
-          count: pruned.length,
-          traceIds: pruned.slice(-5).map((e) => e.traceId),
-        };
-
-        await processAlert(alert);
+      if (exceeded) {
+        await processAlert(buildAlert(log.service, log, entries));
       }
     },
   });

@@ -65,7 +65,7 @@ export default function RootCauseGraph({ incidentId }) {
         }));
 
         setGraph({ nodes, edges });
-      } catch (err) {
+      } catch {
         if (!cancelled) {
           setError("Failed to load root cause graph.");
         }

@@ -55,6 +55,8 @@ an **ML classifier that decides whether an incoming log is a real incident-worth
 
 ### Phase 2 — Correctness fixes (with tests alongside)  *(medium; split in 2 chunks)*
 
+> **Status:** Step 2a done (Jest, `windowCounter.js`, `fingerprint.js`, 21 tests). CI (Phase 3) done. Next: Step 2b.
+
 **Fixes:** racy dedup, alert before incident save, unstable fingerprint, non-atomic PATCH, invalid ObjectId 500s, no tests.
 
 **Step 2a: pure logic + test harness**

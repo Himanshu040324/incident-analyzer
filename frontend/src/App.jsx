@@ -164,6 +164,7 @@ export default function App() {
 
       {/* Incident Drawer */}
       <IncidentDrawer
+        key={selectedIncident?._id ?? "none"}
         incident={selectedIncident}
         onClose={() => setSelectedIncident(null)}
       />

@@ -38,10 +38,7 @@ export default function IncidentDrawer({ incident, onClose }) {
   useEffect(() => {
     if (!incident?._id) return;
 
-    // Reset to details view whenever a new incident is selected
-    setShowGraph(false);
-    setDetail(null);
-
+    // State is reset by the parent remounting this component (key = incident id)
     axios
       .get(`${API_URL}/api/incidents/${incident._id}`)
       .then((res) => {
