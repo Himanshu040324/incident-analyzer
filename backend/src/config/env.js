@@ -1,0 +1,71 @@
+// Single source of truth for configuration.
+// Loads .env (if present), validates, and exports one frozen config object.
+const path = require("path");
+require("dotenv").config({ path: path.resolve(__dirname, "../../.env"), quiet: true });
+
+function str(name, fallback) {
+  const v = process.env[name];
+  if (v === undefined || v === "") {
+    if (fallback === undefined) {
+      throw new Error(`Missing required environment variable: ${name}`);
+    }
+    return fallback;
+  }
+  return v;
+}
+
+function num(name, fallback) {
+  const raw = str(name, String(fallback));
+  const n = Number(raw);
+  if (!Number.isFinite(n)) {
+    throw new Error(`Environment variable ${name} must be a number, got "${raw}"`);
+  }
+  return n;
+}
+
+const config = Object.freeze({
+  env: str("NODE_ENV", "development"),
+  logLevel: str("LOG_LEVEL", "info"),
+
+  api: {
+    port: num("API_PORT", 4000),
+    corsOrigin: str("CORS_ORIGIN", "http://localhost:5173"),
+  },
+
+  kafka: {
+    brokers: str("KAFKA_BROKERS", "localhost:9092")
+      .split(",")
+      .map((b) => b.trim())
+      .filter(Boolean),
+    topic: str("KAFKA_TOPIC", "logs.raw"),
+    partitions: num("KAFKA_PARTITIONS", 3),
+    indexerGroupId: str("KAFKA_INDEXER_GROUP", "es-indexer-group"),
+    detectorGroupId: str("KAFKA_DETECTOR_GROUP", "anomaly-detector-group"),
+  },
+
+  elasticsearch: {
+    node: str("ELASTICSEARCH_URL", "http://localhost:9200"),
+    index: str("ELASTICSEARCH_INDEX", "logs"),
+  },
+
+  mongo: {
+    uri: str("MONGO_URI", "mongodb://localhost:27017"),
+    dbName: str("MONGO_DB", "incident-analyzer"),
+  },
+
+  redis: {
+    host: str("REDIS_HOST", "localhost"),
+    port: num("REDIS_PORT", 6379),
+  },
+
+  detector: {
+    windowMs: num("WINDOW_MS", 60000),
+    errorThreshold: num("ERROR_THRESHOLD", 5),
+    dedupTtlSeconds: num("DEDUP_TTL_SECONDS", 300),
+  },
+
+  // Optional: alerts are skipped (with a debug log) when unset.
+  slackWebhookUrl: process.env.SLACK_WEBHOOK_URL || null,
+});
+
+module.exports = config;

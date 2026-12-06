@@ -3,9 +3,10 @@ const { Kafka } = require("kafkajs");
 const { generateLog, generateTraceId, SERVICES } = require("./schema");
 
 // Kafka
-const kafka = new Kafka({
-  brokers: ["localhost:9092"],
-});
+const BROKERS = (process.env.KAFKA_BROKERS || "localhost:9092").split(",").map((b) => b.trim());
+const TOPIC = process.env.KAFKA_TOPIC || "logs.raw";
+
+const kafka = new Kafka({ brokers: BROKERS });
 
 const producer = kafka.producer();
 
@@ -78,7 +79,7 @@ async function connectProducer() {
 // -----------------------------
 async function publishLog(log) {
   await producer.send({
-    topic: "logs.raw",
+    topic: TOPIC,
     messages: [
       {
         key: log.service,

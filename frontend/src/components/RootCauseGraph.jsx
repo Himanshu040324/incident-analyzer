@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import ReactFlow, { Background, Controls } from "reactflow";
 import "reactflow/dist/style.css";
 import axios from "axios";
+import { API_URL } from "../config";
 
 export default function RootCauseGraph({ incidentId }) {
   const [graph, setGraph] = useState({
@@ -23,7 +24,7 @@ export default function RootCauseGraph({ incidentId }) {
         setError("");
 
         const { data } = await axios.get(
-          `http://localhost:4000/api/incidents/${incidentId}/graph`
+          `${API_URL}/api/incidents/${incidentId}/graph`
         );
 
         if (cancelled) return;

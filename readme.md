@@ -1,509 +1,144 @@
-# Production Incident Analyzer & Distributed Log Management Platform
+# Production Incident Analyzer
 
-A distributed production monitoring and incident analysis platform designed to collect application logs, detect anomalies, group related failures into incidents, and provide engineers with a centralized interface for investigation and root-cause analysis.
+A log-ingestion and incident-detection pipeline for distributed services. Services emit logs into Kafka; the backend indexes them in Elasticsearch, detects error bursts, deduplicates alerts, opens incidents in MongoDB, links related incidents by trace, and shows it all on a live React dashboard.
 
-## Overview
+> **Status:** working end-to-end on a local, simulated workload. It is a learning/portfolio project under active hardening, not production software. See [Known limitations](#known-limitations) and [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md).
 
-In distributed systems, application logs are generated across multiple services and are often difficult to correlate during production failures.
+## What it does today
 
-**Production Incident Analyzer** addresses this problem by providing a centralized pipeline for log ingestion, processing, storage, anomaly detection, incident creation, and visualization.
-
-The platform uses **Apache Kafka** for distributed log streaming, **Elasticsearch** for log search and analysis, **Redis** for fast state management and deduplication, and **MongoDB** for persistent incident data. A React-based dashboard provides real-time visibility into logs and incidents through WebSocket communication.
-
-## Key Features
-
-* **Distributed Log Ingestion**
-
-  * Collects logs from multiple application services.
-  * Uses Apache Kafka as the event streaming backbone.
-  * Supports partitioned message processing for scalable ingestion.
-
-* **Centralized Log Management**
-
-  * Stores and indexes logs using Elasticsearch.
-  * Supports searching and filtering logs by service, level, and query.
-  * Provides a unified view of logs generated across services.
-
-* **Anomaly Detection**
-
-  * Processes incoming logs to identify abnormal patterns and events.
-  * Generates alerts for potentially problematic activity.
-
-* **Alert Deduplication**
-
-  * Uses Redis to maintain fast-access state.
-  * Helps prevent repeated alerts from creating unnecessary incident noise.
-
-* **Incident Management**
-
-  * Groups related abnormal events into incidents.
-  * Maintains incident information for investigation and tracking.
-
-* **Incident Timeline**
-
-  * Presents relevant events associated with an incident chronologically.
-  * Helps engineers understand how an incident developed.
-
-* **Root Cause Visualization**
-
-  * Represents relationships between relevant events using an interactive graph.
-  * Helps visualize potential relationships between failures and contributing events.
-
-* **Real-Time Dashboard**
-
-  * React-based monitoring interface.
-  * Uses Socket.IO/WebSockets to update logs and incidents without requiring manual refresh.
-
-* **MTTR Monitoring**
-
-  * Tracks incident resolution information.
-  * Provides metrics that can be used to monitor Mean Time To Recovery (MTTR).
+| Capability | Implemented | Where |
+|---|---|---|
+| Log ingestion via Kafka (3-partition topic, keyed by service) | Yes | `simulator/`, `backend/src/config/ensureTopics.js` |
+| Index logs into Elasticsearch | Yes | `backend/src/consumer.js` |
+| Search/filter logs (service, level, text, time range) | Yes | `GET /api/logs`, `SearchFilters.jsx` |
+| Live log feed over Socket.IO | Yes | `LogFeed.jsx` |
+| Burst detection: more than N ERROR/CRITICAL logs per service in a sliding window | Yes | `backend/src/anomalyDetector.js` |
+| Alert deduplication with Redis TTL + suppressed counter | Yes | `backend/src/alertEngine.js` |
+| Incidents stored in MongoDB, live "new incident" events | Yes | `alertEngine.js`, `IncidentsPanel.jsx` |
+| Optional Slack notification | Yes (set `SLACK_WEBHOOK_URL`) | `alertEngine.js` |
+| Trace-based incident linking + graph view | Heuristic, see limitations | `causalLinker.js`, `RootCauseGraph.jsx` |
+| Acknowledge / resolve incidents | API only, no UI | `PATCH /api/incidents/:id` |
+| MTTR trend, leaderboard, summary analytics | API only, no UI | `GET /api/analytics/*` |
+| Chaos mode in the simulator (press Enter) | Yes | `simulator/index.js` |
 
 ## Architecture
 
 ```text
-                    ┌─────────────────────┐
-                    │   Application       │
-                    │     Services        │
-                    └──────────┬──────────┘
-                               │
-                               │ Logs
-                               ▼
-                    ┌─────────────────────┐
-                    │    Log Producer     │
-                    └──────────┬──────────┘
-                               │
-                               ▼
-                    ┌─────────────────────┐
-                    │    Apache Kafka     │
-                    │  Partitioned Topics │
-                    └──────────┬──────────┘
-                               │
-                 ┌─────────────┴─────────────┐
-                 │                           │
-                 ▼                           ▼
-        ┌─────────────────┐        ┌─────────────────┐
-        │ Log Processing  │        │ Anomaly         │
-        │ / Consumers     │        │ Detection       │
-        └────────┬────────┘        └────────┬────────┘
-                 │                          │
-                 │                          ▼
-                 │                  ┌─────────────────┐
-                 │                  │     Redis       │
-                 │                  │ Dedup / State   │
-                 │                  └────────┬────────┘
-                 │                           │
-                 ▼                           ▼
-        ┌─────────────────┐        ┌─────────────────┐
-        │ Elasticsearch   │        │ Incident        │
-        │ Log Storage     │        │ Processing      │
-        └────────┬────────┘        └────────┬────────┘
-                 │                           │
-                 │                           ▼
-                 │                  ┌─────────────────┐
-                 │                  │    MongoDB      │
-                 │                  │ Incident Data   │
-                 │                  └────────┬────────┘
-                 │                           │
-                 └─────────────┬─────────────┘
-                               │
-                               ▼
-                    ┌─────────────────────┐
-                    │    Node.js API      │
-                    │      Express        │
-                    └──────────┬──────────┘
-                               │
-                         REST / WebSocket
-                               │
-                               ▼
-                    ┌─────────────────────┐
-                    │    React Dashboard  │
-                    │                     │
-                    │ • Log Feed          │
-                    │ • Search & Filters  │
-                    │ • Incidents         │
-                    │ • Timeline          │
-                    │ • Root Cause Graph  │
-                    │ • MTTR Metrics      │
-                    └─────────────────────┘
+ simulator ──► Kafka (logs.raw, 3 partitions)
+                 │
+                 ├─► indexer consumer ──► Elasticsearch ──► GET /api/logs
+                 │         └──► Socket.IO "new-log"
+                 │
+                 └─► anomaly detector (in-memory sliding window per service)
+                           │
+                           ▼
+                    alert engine ── Redis (dedup key + suppressed counter)
+                           │
+                           ├─► Slack (optional) + Socket.IO "new-incident"
+                           └─► MongoDB: incidents ──► causal linker ──► incident_links
+                                                          (reads trace logs from Elasticsearch)
+
+ Express API (REST + Socket.IO)  ◄──►  React dashboard (Vite)
 ```
 
-## Technology Stack
+At the moment the API, the indexer and the detector all run **in one Node process** (`backend/src/server.js`). Splitting them is Phase 4 of the plan.
 
-### Backend
+## Tech stack
 
-* **Node.js** — Backend runtime
-* **Express.js** — REST API
-* **Socket.IO** — Real-time communication
+- **Backend:** Node.js, Express 5, Socket.IO, KafkaJS, `@elastic/elasticsearch`, ioredis, MongoDB driver, pino
+- **Frontend:** React 19, Vite, Tailwind, React Flow, Axios, socket.io-client
+- **Infra (Docker Compose):** Kafka + Zookeeper, Elasticsearch 8, Redis 7, MongoDB 7
 
-### Distributed Processing
-
-* **Apache Kafka** — Distributed event streaming and log ingestion
-* **Kafka Partitions** — Parallel message processing
-
-### Data Storage
-
-* **Elasticsearch** — Log indexing, storage, and search
-* **MongoDB** — Persistent incident and application data
-* **Redis** — Fast state management and alert deduplication
-
-### Frontend
-
-* **React.js** — Monitoring dashboard
-* **React Flow** — Interactive root-cause graph
-* **Axios** — API communication
-* **Socket.IO Client** — Real-time updates
-
-### Infrastructure
-
-* **Docker**
-* **Docker Compose**
-
-## Project Structure
+## Project structure
 
 ```text
-production-incident-analyzer/
-│
+incident-analyzer/
 ├── backend/
-│   ├── routes/
-│   ├── controllers/
-│   ├── services/
-│   ├── models/
-│   └── server.js
-│
-├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── AppHeader.jsx
-│   │   │   ├── LogFeed.jsx
-│   │   │   ├── SearchFilters.jsx
-│   │   │   ├── IncidentsPanel.jsx
-│   │   │   ├── IncidentDrawer.jsx
-│   │   │   └── RootCauseGraph.jsx
-│   │   └── App.jsx
-│   └── package.json
-│
-├── anomaly/
-│   └── ...
-│
-├── docker-compose.yml
-├── package.json
-└── README.md
+│   ├── .env.example            # all configuration, documented
+│   └── src/
+│       ├── server.js           # Express + Socket.IO; also starts indexer + detector
+│       ├── consumer.js         # Kafka -> Elasticsearch indexer
+│       ├── anomalyDetector.js  # sliding-window burst detector
+│       ├── alertEngine.js      # dedup, Slack, incident creation
+│       ├── causalLinker.js     # trace-based incident linking (heuristic)
+│       ├── logger.js           # pino logger
+│       ├── socket.js           # Socket.IO instance holder
+│       ├── config/             # env.js (validated config), mongo, redis, elasticsearch, topics
+│       └── routes/             # logs.js, incidents.js (incidents + analytics + graph)
+├── frontend/                   # React dashboard (src/components/*)
+├── simulator/                  # Kafka log producer with trace-correlated flows + chaos mode
+├── docker-compose.yml          # infrastructure only
+└── IMPROVEMENT_PLAN.md         # roadmap
 ```
 
-> The exact directory structure may vary depending on the current implementation.
+## Running locally
 
-## Core Data Flow
-
-### 1. Log Generation
-
-Application services generate logs containing information such as:
-
-```json
-{
-  "timestamp": "2026-08-10T15:30:21.000Z",
-  "service": "payment-service",
-  "level": "ERROR",
-  "message": "Database connection timeout",
-  "traceId": "abc123"
-}
-```
-
-### 2. Kafka Ingestion
-
-Logs are published to Apache Kafka.
-
-Kafka provides:
-
-* Distributed message handling
-* Topic-based communication
-* Partitioning
-* Consumer-based processing
-
-### 3. Log Processing
-
-Kafka consumers process incoming log events and forward them to the appropriate components.
-
-Logs can be indexed in Elasticsearch for later querying and investigation.
-
-### 4. Anomaly Detection
-
-The anomaly detection component examines incoming events and identifies patterns that may indicate abnormal system behavior.
-
-### 5. Alert Deduplication
-
-Redis is used to maintain short-lived state associated with alerts and prevent repeated events from unnecessarily generating duplicate incident activity.
-
-### 6. Incident Creation
-
-Relevant abnormal events are grouped into incidents.
-
-An incident can contain:
-
-* Incident ID
-* Affected service
-* Severity
-* Related logs
-* Timeline information
-* Status
-* Root-cause relationships
-
-### 7. Dashboard Visualization
-
-The React dashboard consumes data through REST APIs and real-time Socket.IO events.
-
-Engineers can:
-
-* Monitor incoming logs
-* Search and filter logs
-* View active incidents
-* Inspect incident details
-* Examine incident timelines
-* Explore root-cause relationships
-* Review MTTR information
-
-## Dashboard
-
-The monitoring interface is organized around the investigation workflow.
-
-### Log Feed
-
-Displays incoming application logs in real time and provides visual distinction between log levels such as:
-
-* INFO
-* WARN
-* ERROR
-* CRITICAL
-
-### Search & Filtering
-
-Logs can be filtered using parameters such as:
-
-* Service
-* Log level
-* Search query
-
-### Incidents Panel
-
-Provides a centralized list of detected incidents and allows engineers to select an incident for deeper investigation.
-
-### Incident Drawer
-
-Displays additional information about a selected incident without leaving the main monitoring interface.
-
-### Root Cause Graph
-
-An interactive graph is used to visualize relationships between incident-related events and potential contributing failures.
-
-## Running Locally
-
-### Prerequisites
-
-Make sure the following are installed:
-
-* Node.js
-* npm
-* Docker
-* Docker Compose
-
-### 1. Clone the Repository
+**Prerequisites:** Node.js 20+, Docker (with Compose).
 
 ```bash
-git clone <repository-url>
-cd production-incident-analyzer
-```
+# 1. Install dependencies (each folder is its own package)
+cd backend   && npm install && cd ..
+cd frontend  && npm install && cd ..
+cd simulator && npm install && cd ..
 
-### 2. Install Dependencies
+# 2. (Optional) configuration. Defaults work with the compose file.
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
 
-Install the backend dependencies:
-
-```bash
-npm install
-```
-
-Install frontend dependencies:
-
-```bash
-cd frontend
-npm install
-```
-
-### 3. Start Infrastructure
-
-From the project root:
-
-```bash
+# 3. Start infrastructure
 docker compose up -d
+
+# 4. Start the backend (API + Socket.IO + indexer + detector)
+cd backend && npm run api
+
+# 5. Start the log simulator (new terminal). Press ENTER for 30s of chaos mode.
+cd simulator && node index.js
+
+# 6. Start the dashboard (new terminal)
+cd frontend && npm run dev      # http://localhost:5173
 ```
 
-This starts the required infrastructure services such as:
+Elasticsearch needs a minute to become ready on first start.
 
-* Kafka
-* Zookeeper
-* Elasticsearch
-* Redis
-* MongoDB
+## Configuration
 
-### 4. Start the Backend
+All backend settings are read once in [`backend/src/config/env.js`](backend/src/config/env.js), validated at startup (a malformed value fails fast), and documented in [`backend/.env.example`](backend/.env.example): Kafka brokers/topic/groups, Elasticsearch URL/index, Mongo URI/DB, Redis host/port, API port, CORS origin, detector window/threshold/dedup TTL, log level, and the optional Slack webhook. The simulator honours `KAFKA_BROKERS` and `KAFKA_TOPIC`; the frontend honours `VITE_API_URL`.
 
-```bash
-npm run dev
-```
+## API
 
-### 5. Start the Frontend
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/logs` | Query: `service`, `level`, `q`, `from`, `to`, `size` |
+| GET | `/api/incidents` | Open incidents only |
+| GET | `/api/incidents/:id` | Includes suppressed-alert count from Redis |
+| GET | `/api/incidents/:id/graph` | Linked incidents (BFS over `incident_links`) |
+| PATCH | `/api/incidents/:id` | `{"action": "acknowledge" \| "resolve"}` |
+| GET | `/api/analytics/summary` | Today's incidents, avg MTTR, suppressed total, services seen |
+| GET | `/api/analytics/mttr-trend` | 7-day MTTR per service per day |
+| GET | `/api/analytics/leaderboard` | Incident count per service, 7 days |
 
-```bash
-cd frontend
-npm run dev
-```
+Socket.IO events pushed to the dashboard: `new-log`, `new-incident`.
 
-The dashboard will then be available through the frontend development server.
+## Known limitations
 
-## Docker Services
+Stated plainly, because they matter more than the feature list:
 
-The project uses Docker Compose to simplify local infrastructure setup.
+- **"Root cause" is a heuristic, not causal analysis.** The linker connects an incident to the *latest* incident of any service that logged an error on the same trace in the previous 5 s. There is no service dependency model, no check that the linked incident is recent, and if the upstream incident doesn't exist yet, no link is made, so results depend on event arrival order. Treat the graph as "correlated by trace", not "proven cause".
+- **The simulator's failure order is random,** so "upstream" in the demo only means "logged first".
+- **The detector is a fixed threshold** (default: more than 5 errors per service per 60 s) with in-memory state; it resets on restart.
+- **Dedup is not atomic** (check-then-set), and alerts fire before the incident is saved. Concurrent duplicates can slip through.
+- **`PATCH /api/incidents/:id` is not usable yet:** the API does not parse JSON bodies. Even once it does, it is a read-then-write and can race.
+- **One process does everything,** and logs are indexed one at a time with no retry or dead-letter handling, so the "scalable" parts of the design are not yet exercised.
+- **No authentication, no pagination, no input validation** on the API; CORS is limited to one configured origin.
+- **No automated tests or CI.**
+- **Dashboard gaps:** no UI yet for acknowledging/resolving incidents, MTTR, or analytics; the header's "Connected" indicator is static.
 
-Typical services include:
+These are the targets of [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md).
 
-```text
-Kafka
-Zookeeper
-Elasticsearch
-Redis
-MongoDB
-Backend API
-```
+## Roadmap
 
-Using Docker allows the distributed components to be started consistently without requiring each infrastructure service to be installed directly on the host machine.
-
-## API Overview
-
-The backend exposes APIs for interacting with logs and incidents.
-
-### Logs
-
-```http
-GET /api/logs
-```
-
-Example query parameters:
-
-```text
-service
-level
-q
-```
-
-Example:
-
-```http
-GET /api/logs?service=payment-service&level=ERROR
-```
-
-### Incidents
-
-```http
-GET /api/incidents
-```
-
-### Incident Details
-
-```http
-GET /api/incidents/:incidentId
-```
-
-### Root Cause Graph
-
-```http
-GET /api/incidents/:incidentId/graph
-```
-
-> API routes may change as the project evolves.
-
-## Scalability Considerations
-
-The platform is designed around components commonly used in distributed systems.
-
-### Kafka
-
-Kafka provides partition-based parallelism, allowing multiple consumers to process different partitions concurrently.
-
-### Elasticsearch
-
-Elasticsearch provides indexed log storage and efficient querying, making it suitable for large volumes of application logs.
-
-### Redis
-
-Redis provides low-latency access to temporary state used for operations such as alert deduplication.
-
-### Stateless API Layer
-
-The Node.js/Express API can be deployed independently from the data-processing components, allowing the application layer to scale separately.
-
-## Observability Workflow
-
-The intended workflow is:
-
-```text
-Logs
-  ↓
-Kafka
-  ↓
-Processing
-  ↓
-Anomaly Detection
-  ↓
-Alert Deduplication
-  ↓
-Incident Creation
-  ↓
-Incident Timeline
-  ↓
-Root Cause Analysis
-  ↓
-Resolution
-  ↓
-MTTR Tracking
-```
-
-This workflow aims to reduce the amount of manual investigation required when diagnosing failures across multiple services.
-
-## Future Improvements
-
-Potential extensions include:
-
-* More advanced anomaly detection models
-* Distributed tracing integration
-* Automated root-cause ranking
-* Incident severity prediction
-* Alert notification integrations
-* Role-based access control
-* Historical incident analytics
-* Kubernetes deployment
-* Horizontal scaling of processing workers
-* Automated incident remediation
-
-## Learning Outcomes
-
-This project provided practical experience with:
-
-* Distributed event-driven architecture
-* Apache Kafka and message partitioning
-* Microservice-oriented system design
-* Elasticsearch-based log management
-* Redis-based state management
-* MongoDB persistence
-* Real-time WebSocket communication
-* REST API development
-* React dashboard development
-* Docker-based infrastructure
-* Production incident investigation concepts
+Correctness fixes and tests, a process split with robust ingestion, topology-aware root-cause ranking, an ML classifier that separates real incidents from routine error noise, API hardening, Docker packaging and benchmarks. Details and ordering are in [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md).
 
 ## License
 
-This project is intended for educational and portfolio purposes.
-
-```
-
-If you want, I can also tailor this README to your **exact current folder structure, APIs, Docker services, and verified performance numbers** so that every claim matches what is actually implemented.
-```
+Educational and portfolio project.

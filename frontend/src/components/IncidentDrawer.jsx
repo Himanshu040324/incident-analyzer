@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
+import { API_URL } from "../config";
 import RootCauseGraph from "./RootCauseGraph";
 
 const SEVERITY_STYLES = {
@@ -42,7 +43,7 @@ export default function IncidentDrawer({ incident, onClose }) {
     setDetail(null);
 
     axios
-      .get(`http://localhost:4000/api/incidents/${incident._id}`)
+      .get(`${API_URL}/api/incidents/${incident._id}`)
       .then((res) => {
         setDetail(res.data);
       })

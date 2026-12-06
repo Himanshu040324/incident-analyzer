@@ -1,16 +1,18 @@
 // imports
 const { Kafka } = require("kafkajs");
+const config = require("./config/env");
+const logger = require("./logger");
 const { esClient, INDEX_NAME, ensureIndex } = require("./config/elasticsearch");
-const kafka = new Kafka({ brokers: ["localhost:9092"] });
-const consumer = kafka.consumer({ groupId: "es-indexer-group" });
+const kafka = new Kafka({ brokers: config.kafka.brokers });
+const consumer = kafka.consumer({ groupId: config.kafka.indexerGroupId });
 const { getIo } = require("./socket");
 
 async function run() {
   await ensureIndex();
   await consumer.connect();
-  await consumer.subscribe({ topic: "logs.raw", fromBeginning: false });
+  await consumer.subscribe({ topic: config.kafka.topic, fromBeginning: false });
 
-  console.log("📥 Consumer indexing logs.raw → Elasticsearch...\n");
+  logger.info(`Indexer consuming ${config.kafka.topic} -> Elasticsearch`);
 
   await consumer.run({
     eachMessage: async ({ message }) => {
@@ -27,9 +29,9 @@ async function run() {
         } catch (e) {
           // socket not initialized if consumer run standalone — safe to ignore
         }
-        console.log(`[INDEXED] ${log.service} | ${log.level} | ${log.message}`);
+        logger.debug({ service: log.service, level: log.level }, "indexed log");
       } catch (err) {
-        console.error("❌ Failed to index log:", err.message);
+        logger.error({ err }, "Failed to index log");
       }
     },
   });

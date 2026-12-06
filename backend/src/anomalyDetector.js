@@ -2,12 +2,14 @@
 const { Kafka } = require("kafkajs");
 const { processAlert } = require("./alertEngine");
 const { connectMongo } = require("./config/mongo");
+const config = require("./config/env");
+const logger = require("./logger");
 
-const kafka = new Kafka({ brokers: ["localhost:9092"] });
-const consumer = kafka.consumer({ groupId: "anomaly-detector-group" });
+const kafka = new Kafka({ brokers: config.kafka.brokers });
+const consumer = kafka.consumer({ groupId: config.kafka.detectorGroupId });
 
-const WINDOW_MS = Number(process.env.WINDOW_MS || 60000);
-const ERROR_THRESHOLD = Number(process.env.ERROR_THRESHOLD || 5);
+const WINDOW_MS = config.detector.windowMs;
+const ERROR_THRESHOLD = config.detector.errorThreshold;
 
 // service -> array of { time, message, traceId, level }
 const errorWindows = new Map();
@@ -20,10 +22,10 @@ async function run() {
   // Connect to MongoDB before processing alerts
   await connectMongo();
   await consumer.connect();
-  await consumer.subscribe({ topic: "logs.raw", fromBeginning: false });
+  await consumer.subscribe({ topic: config.kafka.topic, fromBeginning: false });
 
-  console.log(
-    `🕵️ Anomaly detector watching for >${ERROR_THRESHOLD} errors / ${WINDOW_MS / 1000}s per service...\n`
+  logger.info(
+    `Anomaly detector watching for >${ERROR_THRESHOLD} errors / ${WINDOW_MS / 1000}s per service`
   );
 
   await consumer.run({

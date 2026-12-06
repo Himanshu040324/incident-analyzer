@@ -1,4 +1,5 @@
 const express = require("express");
+const logger = require("../logger");
 const { ObjectId } = require("mongodb");
 const { getDb } = require("../config/mongo");
 const redisClient = require("../config/redis");
@@ -20,7 +21,7 @@ router.get("/incidents", async (req, res) => {
 
     res.json(incidents);
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Request failed");
     res.status(500).json({ error: "Internal Server Error" });
   }
 });
@@ -47,7 +48,7 @@ router.get("/incidents/:id", async (req, res) => {
       suppressedCount: Number(suppressedCount || 0),
     });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Request failed");
     res.status(500).json({ error: "Internal Server Error" });
   }
 });
@@ -110,7 +111,7 @@ router.patch("/incidents/:id", async (req, res) => {
 
     res.json(updatedIncident);
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Request failed");
     res.status(500).json({ error: "Internal Server Error" });
   }
 });
@@ -171,7 +172,7 @@ router.get("/analytics/mttr-trend", async (req, res) => {
 
     res.json(trend);
   } catch (err) {
-    console.error("MTTR Trend Error:", err);
+    logger.error({ err }, "MTTR Trend Error:");
     res.status(500).json({ error: "Internal Server Error" });
   }
 });
@@ -211,7 +212,7 @@ router.get("/analytics/leaderboard", async (req, res) => {
 
     res.json(leaderboard);
   } catch (err) {
-    console.error("Leaderboard Error:", err);
+    logger.error({ err }, "Leaderboard Error:");
     res.status(500).json({ error: "Internal Server Error" });
   }
 });
@@ -307,7 +308,7 @@ router.get("/analytics/summary", async (req, res) => {
       servicesMonitored,
     });
   } catch (err) {
-    console.error("Summary Error:", err);
+    logger.error({ err }, "Summary Error:");
     res.status(500).json({
       error: "Internal Server Error",
     });
@@ -423,7 +424,7 @@ router.get("/incidents/:id/graph", async (req, res) => {
       rootId: String(rootNode._id),
     });
   } catch (err) {
-    console.error("Graph API Error:", err);
+    logger.error({ err }, "Graph API Error:");
 
     res.status(500).json({
       error: "Failed to build incident graph",

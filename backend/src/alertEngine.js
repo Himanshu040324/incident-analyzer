@@ -3,8 +3,10 @@ const crypto = require('crypto');
 const redisClient = require('./config/redis');
 const axios = require('axios');
 const { getDb } = require('./config/mongo');
+const config = require('./config/env');
+const logger = require('./logger');
 
-const DEDUP_TTL = Number(process.env.DEDUP_TTL_SECONDS || 300);
+const DEDUP_TTL = config.detector.dedupTtlSeconds;
 
 const { getIo } = require('./socket');
 const { linkCausalIncidents } = require("./causalLinker");
@@ -27,7 +29,7 @@ async function processAlert(alert) {
 
   const exists = await redisClient.get(redisKey);
   if (exists) {
-    console.log(`[SUPPRESSED] ${alert.service} - ${alert.errorType}`);
+    logger.info({ service: alert.service, errorType: alert.errorType }, 'alert suppressed (duplicate)');
     await incrementSuppressionCounter(fingerprint);
     return;
   }
@@ -80,14 +82,18 @@ async function createIncident(alert, fingerprint) {
 }
 
 async function fireAlert(alert, fingerprint) {
-  console.log(`🚨 [ALERT] ${alert.service} — ${alert.errorType} (${alert.severity})`);
+  logger.warn({ service: alert.service, errorType: alert.errorType, severity: alert.severity }, 'ALERT fired');
 
-  try {
-    await axios.post(process.env.SLACK_WEBHOOK_URL, {
-      text: `🚨 *${alert.severity}* incident on *${alert.service}*\n> ${alert.message}\n${alert.count} occurrences in the last window.`,
-    });
-  } catch (err) {
-    console.error('❌ Slack post failed:', err.message);
+  if (config.slackWebhookUrl) {
+    try {
+      await axios.post(config.slackWebhookUrl, {
+        text: `🚨 *${alert.severity}* incident on *${alert.service}*\n> ${alert.message}\n${alert.count} occurrences in the last window.`,
+      });
+    } catch (err) {
+      logger.error({ err: err.message }, 'Slack post failed');
+    }
+  } else {
+    logger.debug('SLACK_WEBHOOK_URL not set; skipping Slack notification');
   }
 
   try {

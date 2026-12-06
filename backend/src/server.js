@@ -5,6 +5,8 @@ const http = require("http");
 const { Server } = require("socket.io");
 
 // self
+const config = require("./config/env");
+const logger = require("./logger");
 const { setIo } = require("./socket");
 const { ensureTopics } = require("./config/ensureTopics");
 const consumer = require("./consumer");
@@ -13,38 +15,37 @@ const logsRouter = require("./routes/logs");
 const incidentsRouter = require("./routes/incidents");
 const app = express();
 
-app.use(cors());
+app.use(cors({ origin: config.api.corsOrigin }));
 app.use("/api", logsRouter);
 app.use("/api", incidentsRouter);
 
 const httpServer = http.createServer(app);
 
 const io = new Server(httpServer, {
-  cors: { origin: "http://localhost:5173" },
+  cors: { origin: config.api.corsOrigin },
 });
 
-// ⭐ This line is required
 setIo(io);
 
 ensureTopics()
   .then(() => {
-    consumer.run().catch(console.error);
-    anomalyDetector.run().catch(console.error);
+    consumer.run().catch((err) => logger.error({ err }, "Indexer crashed"));
+    anomalyDetector.run().catch((err) => logger.error({ err }, "Detector crashed"));
   })
   .catch((err) => {
-    console.error("❌ Failed to ensure Kafka topics:", err.message);
+    logger.error({ err: err.message }, "Failed to ensure Kafka topics");
   });
 
 io.on("connection", (socket) => {
-  console.log(`🔌 Dashboard connected: ${socket.id}`);
+  logger.debug({ id: socket.id }, "dashboard connected");
 
   socket.on("disconnect", () => {
-    console.log(`🔌 Dashboard disconnected: ${socket.id}`);
+    logger.debug({ id: socket.id }, "dashboard disconnected");
   });
 });
 
-const PORT = 4000;
+const PORT = config.api.port;
 
 httpServer.listen(PORT, () => {
-  console.log(`🚀 API + WebSocket running on http://localhost:${PORT}`);
+  logger.info(`API + WebSocket listening on port ${PORT}`);
 });

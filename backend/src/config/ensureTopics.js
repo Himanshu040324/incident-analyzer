@@ -1,10 +1,12 @@
 const { Kafka } = require("kafkajs");
+const config = require("./env");
+const logger = require("../logger");
 
-const kafka = new Kafka({ brokers: ["localhost:9092"] });
+const kafka = new Kafka({ brokers: config.kafka.brokers });
 const admin = kafka.admin();
 
-const TOPIC_NAME = "logs.raw";
-const NUM_PARTITIONS = 3;
+const TOPIC_NAME = config.kafka.topic;
+const NUM_PARTITIONS = config.kafka.partitions;
 
 async function ensureTopics() {
   await admin.connect();
@@ -21,11 +23,11 @@ async function ensureTopics() {
         },
       ],
     });
-    console.log(`✅ Created topic "${TOPIC_NAME}" with ${NUM_PARTITIONS} partitions`);
+    logger.info(`Created topic "${TOPIC_NAME}" with ${NUM_PARTITIONS} partitions`);
   } else {
     const metadata = await admin.fetchTopicMetadata({ topics: [TOPIC_NAME] });
     const partitionCount = metadata.topics[0].partitions.length;
-    console.log(`ℹ️  Topic "${TOPIC_NAME}" already exists with ${partitionCount} partition(s)`);
+    logger.info(`Topic "${TOPIC_NAME}" already exists with ${partitionCount} partition(s)`);
   }
 
   await admin.disconnect();

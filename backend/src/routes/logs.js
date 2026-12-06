@@ -1,4 +1,5 @@
 const express = require('express');
+const logger = require("../logger");
 const { esClient, INDEX_NAME } = require('../config/elasticsearch');
 const router = express.Router();
 
@@ -38,7 +39,7 @@ router.get('/logs', async (req, res) => {
       logs: result.hits.hits.map(hit => hit._source),
     });
   } catch (err) {
-    console.error(err);
+    logger.error({ err }, "Request failed");
     res.status(500).json({ error: 'Search failed' });
   }
 });

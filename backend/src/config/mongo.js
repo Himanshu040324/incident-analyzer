@@ -1,13 +1,15 @@
 const { MongoClient } = require("mongodb");
+const config = require("./env");
+const logger = require("../logger");
 
-const client = new MongoClient("mongodb://localhost:27017");
+const client = new MongoClient(config.mongo.uri);
 
 let db;
 
 async function connectMongo() {
   await client.connect();
 
-  db = client.db("incident-analyzer");
+  db = client.db(config.mongo.dbName);
 
   // Create index for causal links
   await db.collection("incident_links").createIndex(
@@ -21,7 +23,7 @@ async function connectMongo() {
     }
   );
 
-  console.log("✅ Connected to MongoDB");
+  logger.info("Connected to MongoDB");
 
   return db;
 }

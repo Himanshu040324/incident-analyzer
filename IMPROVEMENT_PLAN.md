@@ -1,0 +1,261 @@
+# Incident Analyzer — Improvement Plan
+
+Starting point: honest review score **58/100**. Target after this plan: **80+**.
+
+This plan fixes every weakness found in the review, builds every suggestion, and adds one new feature:
+an **ML classifier that decides whether an incoming log is a real incident-worthy event or normal error noise**.
+
+---
+
+## 1. Goals
+
+| # | Goal | Why it matters |
+|---|------|----------------|
+| G1 | **Truthful docs**: every README claim matches the code | Overclaiming is the fastest way to lose credibility |
+| G2 | **Correctness under concurrency and failure**: atomic dedup, stable fingerprints, correct incident lifecycle | A monitoring tool that pages wrongly is worse than none |
+| G3 | **Defensible root-cause analysis**: topology-aware, time-bounded, ranked, with documented limits | This is the headline feature and currently the weakest |
+| G4 | **Robust, scalable pipeline**: bulk indexing, idempotency, DLQ, graceful shutdown, separate processes | Makes the "distributed" claim real |
+| G5 | **ML incident classifier**: learned model beats the fixed threshold rule, measured honestly | The new differentiating feature |
+| G6 | **Tests + CI**: unit, integration, GitHub Actions | Proves it works and keeps it working |
+| G7 | **Hardening**: config, validation, pagination, indexes, auth | Basic production hygiene |
+| G8 | **Measured performance**: real throughput and latency numbers | One real number beats ten adjectives |
+
+---
+
+## 2. How to use this plan with Claude Code
+
+- Work **one session = one chunk** (see the table in section 4). Commit at the end of each chunk, then start a fresh session.
+- Start every session with: *"Read IMPROVEMENT_PLAN.md and do Chunk N only. Don't touch other phases."*
+- Create a branch per phase, for example `phase-2-correctness`. Merge to `master` only when that phase's "Done when" list passes.
+- Each phase ends with **Done when** checks. Don't move on until they pass.
+- Write real commit messages (`fix: make alert dedup atomic with SET NX`).
+
+---
+
+## 3. Phases
+
+### Phase 1 — Housekeeping, config, and truthful README  *(small)*
+
+**Fixes:** README overclaims, hardcoded hosts, noisy repo, junk `.gitignore`.
+
+**Steps**
+1. Create `backend/src/config/env.js`: load `.env` with dotenv, validate required vars (fail fast on a missing one), export a single typed config object. Cover Kafka brokers, ES URL, Mongo URI, Redis host/port, API port, CORS origin, thresholds, Slack URL (optional).
+2. Replace every hardcoded `localhost:*` and the port and CORS origin with config values.
+3. Add `.env.example` (committed) with every variable documented.
+4. Clean `.gitignore` (remove the chat link and phase notes; add `coverage/`, `*.log`, `models/*.pkl` if needed).
+5. Delete the ~70 lines of commented-out code in `causalLinker.js`. Replace the emoji `console.log` calls with a small logger (`pino`), with levels: debug for the causal trace spam, info for lifecycle.
+6. Rewrite `readme.md`:
+   - Remove the fake project structure and the leftover AI sentence at the end.
+   - Correct setup steps (per-folder `npm install`, `.env`, which processes to run).
+   - Add a "Known limitations" section (honest about the causal heuristic until Phase 5 fixes it).
+
+**Done when:** the app runs with only `.env` changes, README setup steps work from a clean clone, and no `localhost` literals remain in `backend/src`.
+
+---
+
+### Phase 2 — Correctness fixes (with tests alongside)  *(medium; split in 2 chunks)*
+
+**Fixes:** racy dedup, alert before incident save, unstable fingerprint, non-atomic PATCH, invalid ObjectId 500s, no tests.
+
+**Step 2a: pure logic + test harness**
+1. Add Jest (or Vitest) to `backend`. Wire `npm test`.
+2. Extract the sliding-window logic from `anomalyDetector.js` into a pure module (`windowCounter.js`) that takes an injectable clock. Unit-test: window pruning, threshold boundary (`>` vs `>=`), multiple services isolated, CRITICAL escalation.
+3. Extract `buildFingerprint` and test it (see 2b for the new definition).
+
+**Step 2b: lifecycle fixes**
+1. **Atomic dedup:** replace GET → fire → SET with a single `SET key val NX EX ttl`. If it returns null, suppress. Add a test with two concurrent calls, where exactly one fires.
+2. **Order of operations:** create the incident in Mongo first, then notify (Slack, socket). If the notify fails, the incident still exists. If the incident insert fails, release the Redis key.
+3. **Stable fingerprint:** fingerprint = `service + normalized errorType`. Remove `severity` from the key. Normalize messages (strip numbers, UUIDs, IDs) so "timeout after 3021ms" and "timeout after 2987ms" are one type.
+4. **Update, don't just suppress:** when the fingerprint matches an *open* incident, `$inc` its `count`, set `lastSeenAt`, and raise `severity` if it escalated. Keep the suppressed counter in Redis for the dashboard.
+5. **Atomic PATCH:** use a conditional `findOneAndUpdate({_id, status: "open"}, ...)` so double-clicks can't race. Return 409 on conflict.
+6. **Validate IDs:** one shared `validateObjectId` middleware, returning 400 instead of 500.
+7. **Add `app.use(express.json())`** in `server.js`. It is missing, so `PATCH /api/incidents/:id` currently throws on `req.body` (found while doing Phase 1). Add a test that hits the route.
+8. Validate Slack config: if `SLACK_WEBHOOK_URL` is unset, skip cleanly with a debug log, and don't call `axios.post(undefined)`.
+9. Tests: state machine transitions (every legal and illegal one), the dedup race, fingerprint normalization.
+
+**Done when:** `npm test` is green with at least 15 tests, and the concurrent-dedup test proves a single fire.
+
+---
+
+### Phase 3 — CI  *(tiny; can be merged into the Phase 2 session)*
+
+1. GitHub Actions workflow: install, lint, test on every push and PR.
+2. Add ESLint to the backend with a minimal config.
+3. Add a status badge to the README.
+
+**Done when:** CI is green on a PR.
+
+---
+
+### Phase 4 — Pipeline robustness and process split  *(large; split in 3 chunks)*
+
+**Fixes:** per-message ES indexing, no retries or DLQ, one malformed message crashes the detector, everything in one process, in-memory state lost on restart, no graceful shutdown.
+
+**Step 4a: separate entry points**
+1. Split into `apps/api.js`, `apps/indexer.js`, `apps/detector.js`. `server.js` no longer starts consumers.
+2. Add npm scripts for each. Socket emits: the indexer can't call `getIo()` any more, so publish "new-log" and "new-incident" events through **Redis pub/sub** (or a Kafka topic). The API subscribes and emits to clients.
+3. Throttle/batch the `new-log` socket emit (for example, send at most one batch every 250 ms).
+
+**Step 4b: indexer robustness**
+1. **Bulk indexing:** buffer messages (for example 500 messages or 1 s, whichever first) and use `esClient.bulk`.
+2. **Idempotency:** use `_id = topic-partition-offset` so a replay overwrites rather than duplicates.
+3. Wrap parsing in try/catch. Bad messages go to a **dead-letter topic** `logs.dlq`, with the error attached.
+4. Retry with exponential backoff on ES errors. Only commit offsets after the bulk succeeds.
+5. Graceful shutdown on SIGINT/SIGTERM: flush the buffer, commit offsets, disconnect.
+
+**Step 4c: detector state and replay**
+1. Move the sliding-window state from an in-memory `Map` to Redis (sorted set per service, scored by timestamp), so a restart or rebalance doesn't reset it.
+2. Make the detector handle a malformed message without throwing.
+3. Decide on `fromBeginning` deliberately: committed offsets with `fromBeginning: false` for first run, and document that behavior.
+4. Add Mongo indexes (`status`, `createdAt`, `service`, `fingerprint`) and ES lifecycle (retention policy, for example delete after 7 days).
+
+**Done when:** you can kill and restart the indexer and detector mid-run with no lost logs, no duplicates in ES, and no lost window state. Run two indexer instances in the same group and watch partitions split.
+
+---
+
+### Phase 5 — Root-cause analysis v2  *(medium; split in 2 chunks)*
+
+**Fixes:** causal links to arbitrary stale incidents, order-dependent links, no topology, root cause = "no incoming edge".
+
+**Step 5a: topology and correct linking**
+1. Define a **service dependency graph** (`topology.json`), for example `api-gateway → auth-service → payment-service → database`. Use it in the simulator so failures actually propagate **down** the dependency path, not in random order.
+2. Link incidents only when **all** hold: same trace, upstream service is a real dependency of the downstream one, the upstream error occurred before the downstream one, and the upstream incident's time window overlaps (within a bounded window, for example ±60 s). No more "latest incident ever".
+3. **Handle ordering:** if the upstream incident doesn't exist yet, store a pending link and resolve it when the upstream incident opens (or re-run linking on every new incident, both directions).
+4. Remove the verbose per-step logging (debug level only).
+
+**Step 5b: ranking and honesty**
+1. Rank root-cause candidates: earliest error in the trace, deepest in the dependency chain, and highest trace coverage, producing a **confidence score** per candidate.
+2. Return `rootCandidates: [{incidentId, score, reasons[]}]` from the graph API, and show the score and reasons in the drawer and graph.
+3. Guard against cycles in the BFS and graph. Cap graph size.
+4. Write `docs/root-cause.md`: the algorithm, assumptions, and **limitations** (correlation, not proof of causation).
+5. Tests: chain A→B→C linking, out-of-order arrival, stale-incident rejection, cycle safety.
+
+**Done when:** in chaos mode the graph consistently points at the true injected root service (the simulator knows which one it broke), and you can show that as a measured accuracy over, say, 50 chaos runs.
+
+---
+
+### Phase 6 — Hardening and API quality  *(medium; 1 chunk)*
+
+**Fixes:** no auth, open CORS, unbounded `size`, no pagination, no input validation.
+
+1. Input validation with `zod` for query and body params (`/logs`, `PATCH`).
+2. Cap `size` (max 200). Add cursor or `page`/`limit` pagination to `/logs` and `/incidents`; include `status` filter on `/incidents` (not just open).
+3. API key auth (header) for mutating routes; restrict CORS to the configured origin.
+4. Rate limiting (`express-rate-limit`). Add `helmet`.
+5. Consistent error shape `{ error, code }`. Central Express error handler.
+6. Health endpoints: `/healthz` (process up) and `/readyz` (Kafka, ES, Mongo, Redis reachable).
+7. Reduce the cost of `/analytics/summary`: replace the Redis `SCAN` with a maintained counter, and cache the result for a few seconds.
+
+**Done when:** an invalid request returns a clean 400, unauthenticated PATCH returns 401, and `/readyz` reflects a stopped dependency.
+
+---
+
+### Phase 7 — ML incident classifier  *(largest; split in 4 chunks)*
+
+**Goal:** decide whether an incoming log (or short window of logs) is **a real incident** (needs paging) or **ordinary error noise** (a one-off, retriable, expected error). This replaces or augments the fixed rule "more than 5 errors in 60 s".
+
+**Be honest about the data.** There is no real labeled production data, so labels come from the simulator, which knows ground truth:
+- *Incident*: failures injected by chaos mode, or a sustained burst that propagates across a trace.
+- *Noise*: isolated random ERRORs from normal mode.
+
+A model trained on simulator data will look great and may not generalize, and that is a property of synthetic data, not a flaw to hide. The plan below makes the evaluation honest: compare to the rule baseline, test on **held-out scenarios the model never saw**, and document the gap.
+
+**Step 7a: ground truth and dataset**
+1. Extend the simulator: every log carries a hidden `label` (`incident` / `noise`) and `scenarioId`. Do **not** send the label through the production topic; write labeled data to a separate file or topic (`logs.labeled`) used only for training and evaluation.
+2. Add **more scenario variety** so the model has to learn something real: slow-burn degradations, bursts that stop on their own, single-service failures, cascading failures, noisy-but-harmless services (high error rate that is normal for them), and deploy-time error spikes.
+3. Generate a dataset (≥ 50k rows) split **by scenario, not by row**, into train, validation and test, to avoid leakage (neighboring logs from the same scenario are near-duplicates).
+
+**Step 7b: features and baseline**
+1. Features computed over a sliding window per service (these must be computable at inference time, from Redis state):
+   - error count, error rate, WARN-to-ERROR ratio over 30 s, 60 s, 5 min
+   - rate of change (current window vs previous window)
+   - number of distinct services with errors in the same trace(s)
+   - distinct error messages (normalized) in the window, and the fraction that is new
+   - fraction of errors that are CRITICAL
+   - time since this error type was last seen, service's historical baseline error rate
+   - message text features (TF-IDF of the normalized message, or message-template ID)
+2. **Baseline first:** score the existing threshold rule on the test set (precision, recall, F1). The ML model has to beat this number or it isn't worth shipping.
+
+**Step 7c: train and evaluate (Python)**
+1. `ml/` folder: Python, scikit-learn. Start with logistic regression, then gradient boosting (LightGBM or sklearn `HistGradientBoostingClassifier`). Start simple. Don't use deep learning.
+2. Handle class imbalance (class weights), tune the threshold on the validation set for the desired precision-recall tradeoff (for paging, **precision matters**: false pages cause alert fatigue).
+3. Report on the **held-out test set**: precision, recall, F1, PR-AUC, confusion matrix, and per-scenario-type breakdown. Compare against the rule baseline in a table. Add feature importance and a few misclassified examples with an explanation.
+4. Save the model plus its feature schema and version (`model-v1.joblib`, `model-v1.json`).
+
+**Step 7d: integrate into the pipeline**
+1. Serve the model with a small **FastAPI** service (`POST /predict` → `{probability, label, modelVersion, topFeatures}`), containerized. (Alternative: export to ONNX and run inside Node with `onnxruntime-node`, avoiding a second runtime. Choose ONNX if you want fewer moving parts; choose FastAPI if you want easier iteration.)
+2. In the detector: compute window features, call the model with a **short timeout**, and fall back to the rule-based threshold if the service is down or slow. Never let the ML service become a single point of failure.
+3. Run in **shadow mode first**: log both decisions (rule vs ML) for every window, without acting on ML. Compare disagreements.
+4. Then switch on with a feature flag (`DETECTOR_MODE=rule|ml|shadow`). Store `modelVersion`, `probability` and `topFeatures` on the incident so the dashboard can show **why** it was flagged.
+5. Dashboard: show "ML confidence" and the top contributing features on the incident drawer. Add a **"false alarm" button** that stores analyst feedback, and use this feedback for retraining later.
+6. Tests: feature computation determinism, fallback on timeout, feature-schema version mismatch rejected.
+
+**Done when:** the held-out comparison table is in `docs/ml-evaluation.md`, shadow mode has run through a long simulation, and the ML detector beats the rule baseline on precision at comparable recall (or you've documented honestly where it doesn't).
+
+**Honest limits to write down:** synthetic labels, simulator-specific patterns, no concept-drift handling yet, and retraining is manual.
+
+---
+
+### Phase 8 — Dockerize and benchmark  *(medium; 1–2 chunks)*
+
+**Step 8a: containers**
+1. Dockerfile for api, indexer, detector, ML service, and the frontend (nginx).
+2. Extend `docker-compose.yml` with all app services plus healthchecks and `depends_on` conditions. One command: `docker compose up`.
+3. Run the indexer with `--scale indexer=3` and show the partition assignment.
+
+**Step 8b: benchmark**
+1. A load-test script (extend the simulator with a `--rate` flag) to push N logs/s.
+2. Measure: sustained throughput, p50/p95 **ingest-to-dashboard latency**, consumer lag, detector latency (rule vs ML), ES bulk times.
+3. Record results in `docs/benchmarks.md` with the machine spec, so the numbers are reproducible. Put the headline numbers in the README.
+
+**Done when:** a stranger can clone, run `docker compose up`, and see a working dashboard, and the README contains measured numbers.
+
+---
+
+### Phase 9 — Final polish  *(small)*
+
+1. Update the README with the real architecture diagram, an accurate feature list, ML results, benchmark numbers, and a "Limitations & future work" section.
+2. Add a 60–90 second demo GIF or video (chaos mode, an incident appears, the graph shows the root cause, the ML confidence shown).
+3. Frontend: remove unused template assets (`hero.png`, `react.svg`), add loading and error states for each panel.
+4. Final review pass: run the review again against this plan's goals.
+
+---
+
+## 4. Session schedule (what to build with Claude Code at a time)
+
+| Chunk | Contents | Size | Notes |
+|-------|----------|------|-------|
+| 1 | Phase 1 (all) | S | Safe warm-up; everything else depends on config |
+| 2 | Phase 2a + CI (Phase 3) | M | Test harness first, so later changes are protected |
+| 3 | Phase 2b | M | The most valuable bug fixes |
+| 4 | Phase 4a | M | Process split and Redis pub/sub; riskiest refactor, do alone |
+| 5 | Phase 4b | M | Bulk, idempotency, DLQ, shutdown |
+| 6 | Phase 4c | M | Redis window state, indexes, retention |
+| 7 | Phase 5a | M | Topology plus linking; touches the simulator |
+| 8 | Phase 5b | M | Ranking, docs, accuracy measurement |
+| 9 | Phase 6 | M | Hardening |
+| 10 | Phase 7a | M | Labeled scenarios and dataset |
+| 11 | Phase 7b + 7c | M | Features, baseline, training, evaluation (Python) |
+| 12 | Phase 7d | L | Integration, shadow mode, dashboard changes |
+| 13 | Phase 8a | M | Docker for everything |
+| 14 | Phase 8b + Phase 9 | M | Benchmarks, docs, polish |
+
+**14 sessions total.** Rules of thumb:
+- Never combine Phase 4a with anything else, or Phase 7d with anything else.
+- If a session starts drifting past what fits comfortably, stop, commit what's green, and carry the rest into the next chunk.
+- If time is short, the **minimum set that moves the score most is chunks 1, 2, 3, 7, 8, 10–12** (truthful README, tests, correctness, defensible root cause, ML).
+
+---
+
+## 5. Expected score impact
+
+| After | Estimated score | Main reason |
+|-------|-----------------|-------------|
+| Today | 58 | Working slice, shallow engineering |
+| Chunks 1–3 | ~68 | Honest docs, tests, CI, real bug fixes |
+| Chunks 4–6 | ~73 | Robust pipeline, real scalability |
+| Chunks 7–9 | ~78 | Defensible root cause, hardening |
+| Chunks 10–12 | ~84 | ML classifier with honest evaluation |
+| Chunks 13–14 | ~88 | One-command run, measured numbers, polish |
+
+The ML feature only adds value if its evaluation is honest (held-out scenarios, a rule baseline, documented limits). A flashy model with inflated metrics scores *lower* with a careful reviewer than no model at all.

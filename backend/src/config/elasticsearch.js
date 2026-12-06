@@ -1,8 +1,10 @@
 const { Client } = require('@elastic/elasticsearch');
+const config = require('./env');
+const logger = require('../logger');
 
-const esClient = new Client({ node: 'http://localhost:9200' });
+const esClient = new Client({ node: config.elasticsearch.node });
 
-const INDEX_NAME = 'logs';
+const INDEX_NAME = config.elasticsearch.index;
 
 const indexMapping = {
   mappings: {
@@ -29,9 +31,9 @@ async function ensureIndex() {
   const exists = await esClient.indices.exists({ index: INDEX_NAME });
   if (!exists) {
     await esClient.indices.create({ index: INDEX_NAME, ...indexMapping });
-    console.log(`✅ Created index "${INDEX_NAME}" with mapping`);
+    logger.info(`Created index "${INDEX_NAME}" with mapping`);
   } else {
-    console.log(`ℹ️  Index "${INDEX_NAME}" already exists`);
+    logger.info(`Index "${INDEX_NAME}" already exists`);
   }
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
+import { API_URL } from "../config";
 import { socket } from "../socket";
 
 const SEVERITY_STYLES = {
@@ -35,7 +36,7 @@ export default function IncidentsPanel({ onSelect }) {
 
   useEffect(() => {
     axios
-      .get("http://localhost:4000/api/incidents")
+      .get(`${API_URL}/api/incidents`)
       .then((res) => setIncidents(res.data))
       .catch((err) => {
         console.error("Failed to fetch incidents:", err);

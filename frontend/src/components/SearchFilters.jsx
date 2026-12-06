@@ -1,5 +1,6 @@
 import { useState } from "react";
 import axios from "axios";
+import { API_URL } from "../config";
 
 export default function SearchFilters({ onResults }) {
   const [service, setService] = useState("");
@@ -17,7 +18,7 @@ export default function SearchFilters({ onResults }) {
       if (level) params.level = level;
       if (q) params.q = q;
 
-      const { data } = await axios.get("http://localhost:4000/api/logs", {
+      const { data } = await axios.get(`${API_URL}/api/logs`, {
         params,
       });
 
