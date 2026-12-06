@@ -2,6 +2,8 @@ const express = require("express");
 const logger = require("../logger");
 const { ObjectId } = require("mongodb");
 const { getDb } = require("../config/mongo");
+const { validateObjectId } = require("../middleware/validateObjectId");
+const { transitionIncident } = require("../incidentLifecycle");
 const redisClient = require("../config/redis");
 
 const { esClient, INDEX_NAME } = require("../config/elasticsearch");
@@ -27,16 +29,16 @@ router.get("/incidents", async (req, res) => {
 });
 
 // GET /api/incidents/:id — detail drawer
-router.get("/incidents/:id", async (req, res) => {
+router.get("/incidents/:id", validateObjectId(), async (req, res) => {
   try {
     const db = getDb();
 
     const incident = await db.collection("incidents").findOne({
-      _id: new ObjectId(req.params.id),
+      _id: req.objectId,
     });
 
     if (!incident) {
-      return res.status(404).json({ error: "Not found" });
+      return res.status(404).json({ error: "Not found", code: "not_found" });
     }
 
     const suppressedCount = await redisClient.get(
@@ -53,63 +55,32 @@ router.get("/incidents/:id", async (req, res) => {
   }
 });
 
-// PATCH /api/incidents/:id
-// Body:
-// {
-//   "action": "acknowledge"
-// }
-// OR
-// {
-//   "action": "resolve"
-// }
-router.patch("/incidents/:id", async (req, res) => {
+// PATCH /api/incidents/:id   body: { "action": "acknowledge" | "resolve" }
+//   400 invalid id / action, 404 unknown incident, 409 not allowed from current status
+router.patch("/incidents/:id", validateObjectId(), async (req, res) => {
   try {
-    const { action } = req.body;
-    const db = getDb();
+    const result = await transitionIncident(
+      getDb().collection("incidents"),
+      req.objectId,
+      req.body?.action,
+    );
 
-    const id = new ObjectId(req.params.id);
+    if (result.ok) return res.json(result.incident);
 
-    const incident = await db.collection("incidents").findOne({
-      _id: id,
-    });
-
-    if (!incident) {
-      return res.status(404).json({ error: "Not found" });
-    }
-
-    const updates = {};
-
-    if (action === "acknowledge") {
-      if (incident.status !== "open") {
+    switch (result.code) {
+      case "invalid_action":
         return res.status(400).json({
-          error: `Cannot acknowledge from status "${incident.status}"`,
+          error: 'action must be "acknowledge" or "resolve"',
+          code: "invalid_action",
         });
-      }
-
-      updates.status = "acknowledged";
-      updates.acknowledgedAt = new Date();
-    } else if (action === "resolve") {
-      if (incident.status !== "acknowledged") {
-        return res.status(400).json({
-          error: `Cannot resolve from status "${incident.status}"`,
+      case "not_found":
+        return res.status(404).json({ error: "Not found", code: "not_found" });
+      default:
+        return res.status(409).json({
+          error: `Cannot ${req.body.action} from status "${result.status}"`,
+          code: "conflict",
         });
-      }
-
-      updates.status = "resolved";
-      updates.resolvedAt = new Date();
-    } else {
-      return res.status(400).json({
-        error: 'action must be "acknowledge" or "resolve"',
-      });
     }
-
-    await db.collection("incidents").updateOne({ _id: id }, { $set: updates });
-
-    const updatedIncident = await db.collection("incidents").findOne({
-      _id: id,
-    });
-
-    res.json(updatedIncident);
   } catch (err) {
     logger.error({ err }, "Request failed");
     res.status(500).json({ error: "Internal Server Error" });
@@ -316,16 +287,10 @@ router.get("/analytics/summary", async (req, res) => {
 });
 
 // GET /api/incidents/:id/graph
-router.get("/incidents/:id/graph", async (req, res) => {
+router.get("/incidents/:id/graph", validateObjectId(), async (req, res) => {
   try {
-    if (!ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({
-        error: "Invalid incident ID",
-      });
-    }
-
     const db = getDb();
-    const startId = new ObjectId(req.params.id);
+    const startId = req.objectId;
 
     // Verify incident exists
     const startIncident = await db.collection("incidents").findOne({
@@ -335,6 +300,7 @@ router.get("/incidents/:id/graph", async (req, res) => {
     if (!startIncident) {
       return res.status(404).json({
         error: "Incident not found",
+        code: "not_found",
       });
     }
 

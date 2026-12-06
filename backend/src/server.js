@@ -1,6 +1,4 @@
 // imports
-const express = require("express");
-const cors = require("cors");
 const http = require("http");
 const { Server } = require("socket.io");
 
@@ -11,13 +9,9 @@ const { setIo } = require("./socket");
 const { ensureTopics } = require("./config/ensureTopics");
 const consumer = require("./consumer");
 const anomalyDetector = require("./anomalyDetector");
-const logsRouter = require("./routes/logs");
-const incidentsRouter = require("./routes/incidents");
-const app = express();
+const { createApp } = require("./app");
 
-app.use(cors({ origin: config.api.corsOrigin }));
-app.use("/api", logsRouter);
-app.use("/api", incidentsRouter);
+const app = createApp();
 
 const httpServer = http.createServer(app);
 

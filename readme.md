@@ -15,7 +15,7 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 | Search/filter logs (service, level, text, time range) | Yes | `GET /api/logs`, `SearchFilters.jsx` |
 | Live log feed over Socket.IO | Yes | `LogFeed.jsx` |
 | Burst detection: more than N ERROR/CRITICAL logs per service in a sliding window | Yes | `backend/src/anomalyDetector.js` |
-| Alert deduplication with Redis TTL + suppressed counter | Yes | `backend/src/alertEngine.js` |
+| Alert deduplication (atomic Redis `SET NX EX`) + suppressed counter; recurrences update the open incident | Yes | `backend/src/alertEngine.js` |
 | Incidents stored in MongoDB, live "new incident" events | Yes | `alertEngine.js`, `IncidentsPanel.jsx` |
 | Optional Slack notification | Yes (set `SLACK_WEBHOOK_URL`) | `alertEngine.js` |
 | Trace-based incident linking + graph view | Heuristic, see limitations | `causalLinker.js`, `RootCauseGraph.jsx` |
@@ -63,7 +63,12 @@ incident-analyzer/
 │       ├── anomalyDetector.js  # Kafka consumer that feeds the detector
 │       ├── windowCounter.js    # pure sliding-window logic (unit-tested)
 │       ├── fingerprint.js      # alert identity for dedup (unit-tested)
-│       ├── alertEngine.js      # dedup, Slack, incident creation
+│       ├── alertEngine.js      # wires the real Redis/Mongo/Slack/socket into the processor
+│       ├── alertProcessor.js   # dedup -> incident -> notify -> link (all I/O injected, tested)
+│       ├── incidentLifecycle.js# atomic acknowledge/resolve + recurrence updates
+│       ├── notifier.js         # Slack + socket notification, never throws
+│       ├── app.js              # Express app factory (used by server.js and tests)
+│       ├── middleware/         # ObjectId validation
 │       ├── causalLinker.js     # trace-based incident linking (heuristic)
 │       ├── logger.js           # pino logger
 │       ├── socket.js           # Socket.IO instance holder
@@ -114,7 +119,7 @@ cd backend && npm run lint
 cd frontend && npm run lint && npm run build
 ```
 
-GitHub Actions runs the same commands on every push to `master` and on every pull request. Coverage today is the pure detector logic and fingerprinting; the alert/incident lifecycle and API routes get tests in the next phase.
+GitHub Actions runs the same commands on every push to `master` and on every pull request. Coverage today: the window counter, fingerprinting/normalization, the alert-to-incident pipeline (including a concurrent-duplicate race test), the incident state machine, the notifier, and the incident HTTP routes (via supertest, with in-memory fakes for Mongo/Redis). There are no integration tests against real infrastructure yet.
 
 ## Configuration
 
@@ -128,7 +133,7 @@ All backend settings are read once in [`backend/src/config/env.js`](backend/src/
 | GET | `/api/incidents` | Open incidents only |
 | GET | `/api/incidents/:id` | Includes suppressed-alert count from Redis |
 | GET | `/api/incidents/:id/graph` | Linked incidents (BFS over `incident_links`) |
-| PATCH | `/api/incidents/:id` | `{"action": "acknowledge" \| "resolve"}` |
+| PATCH | `/api/incidents/:id` | `{"action": "acknowledge" \| "resolve"}`. Atomic; 400 bad id/action, 404 unknown, 409 illegal transition |
 | GET | `/api/analytics/summary` | Today's incidents, avg MTTR, suppressed total, services seen |
 | GET | `/api/analytics/mttr-trend` | 7-day MTTR per service per day |
 | GET | `/api/analytics/leaderboard` | Incident count per service, 7 days |
@@ -142,11 +147,11 @@ Stated plainly, because they matter more than the feature list:
 - **"Root cause" is a heuristic, not causal analysis.** The linker connects an incident to the *latest* incident of any service that logged an error on the same trace in the previous 5 s. There is no service dependency model, no check that the linked incident is recent, and if the upstream incident doesn't exist yet, no link is made, so results depend on event arrival order. Treat the graph as "correlated by trace", not "proven cause".
 - **The simulator's failure order is random,** so "upstream" in the demo only means "logged first".
 - **The detector is a fixed threshold** (default: more than 5 errors per service per 60 s) with in-memory state; it resets on restart.
-- **Dedup is not atomic** (check-then-set), and alerts fire before the incident is saved. Concurrent duplicates can slip through.
-- **`PATCH /api/incidents/:id` is not usable yet:** the API does not parse JSON bodies. Even once it does, it is a read-then-write and can race.
+- **The detector still groups by service, not by error type:** it counts all of a service's ERROR/CRITICAL logs in the window, and the incident is labelled with whichever message crossed the threshold. Fixing this properly belongs with the ML classifier work.
+- **A recurrence that arrives while the first alert is still being saved** is only counted in the Redis suppressed counter, not on the incident.
 - **One process does everything,** and logs are indexed one at a time with no retry or dead-letter handling, so the "scalable" parts of the design are not yet exercised.
 - **No authentication, no pagination, no input validation** on the API; CORS is limited to one configured origin.
-- **Test coverage is thin:** only the window counter and fingerprint are unit-tested. The dedup, incident lifecycle, API routes and linker have no tests yet, and there are no integration tests.
+- **Thin test coverage outside the alert path:** the log routes, analytics routes, graph BFS, indexer and causal linker have no tests, and nothing is tested against real Kafka/ES/Mongo/Redis.
 - **Dashboard gaps:** no UI yet for acknowledging/resolving incidents, MTTR, or analytics; the header's "Connected" indicator is static.
 
 These are the targets of [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md).
