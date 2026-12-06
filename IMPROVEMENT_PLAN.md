@@ -93,6 +93,8 @@ an **ML classifier that decides whether an incoming log is a real incident-worth
 
 **Fixes:** per-message ES indexing, no retries or DLQ, one malformed message crashes the detector, everything in one process, in-memory state lost on restart, no graceful shutdown.
 
+> **Status:** Step 4a done (three processes, Redis pub/sub relay, batched live logs). Next: 4b.
+
 **Step 4a: separate entry points**
 1. Split into `apps/api.js`, `apps/indexer.js`, `apps/detector.js`. `server.js` no longer starts consumers.
 2. Add npm scripts for each. Socket emits: the indexer can't call `getIo()` any more, so publish "new-log" and "new-incident" events through **Redis pub/sub** (or a Kafka topic). The API subscribes and emits to clients.

@@ -5,11 +5,12 @@
   "main": "index.js",
   "scripts": {
     "test": "jest",
-    "consumer": "node src/consumer.js",
-    "api": "node src/server.js",
-    "anomaly": "node src/anomalyDetector.js",
+    "api": "node src/apps/api.js",
     "test:coverage": "jest --coverage",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "indexer": "node src/apps/indexer.js",
+    "detector": "node src/apps/detector.js",
+    "dev": "concurrently -k -n api,indexer,detector -c cyan,green,yellow \"npm:api\" \"npm:indexer\" \"npm:detector\""
   },
   "keywords": [],
   "author": "",
@@ -30,8 +31,10 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "concurrently": "^10.1.0",
     "eslint": "^10.16.0",
     "globals": "^17.15.0",
+    "ioredis-mock": "^9.0.0",
     "jest": "^30.5.2",
     "supertest": "^7.3.2"
   },

@@ -4,16 +4,18 @@ const config = require("./config/env");
 const logger = require("./logger");
 const redisClient = require("./config/redis");
 const { getDb } = require("./config/mongo");
-const { getIo } = require("./socket");
+const { createEventPublisher } = require("./events");
 const { linkCausalIncidents } = require("./causalLinker");
 const { createNotifier } = require("./notifier");
 const { createAlertProcessor } = require("./alertProcessor");
 const { buildFingerprint } = require("./fingerprint");
 
+const publishEvent = createEventPublisher({ redis: redisClient, logger });
+
 const notify = createNotifier({
   slackWebhookUrl: config.slackWebhookUrl,
   httpPost: (url, body) => axios.post(url, body),
-  getIo,
+  publish: publishEvent,
   logger,
 });
 

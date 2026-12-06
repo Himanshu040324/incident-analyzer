@@ -11,7 +11,7 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 | Capability | Implemented | Where |
 |---|---|---|
 | Log ingestion via Kafka (3-partition topic, keyed by service) | Yes | `simulator/`, `backend/src/config/ensureTopics.js` |
-| Index logs into Elasticsearch | Yes | `backend/src/consumer.js` |
+| Index logs into Elasticsearch | Yes | `backend/src/indexer.js` |
 | Search/filter logs (service, level, text, time range) | Yes | `GET /api/logs`, `SearchFilters.jsx` |
 | Live log feed over Socket.IO | Yes | `LogFeed.jsx` |
 | Burst detection: more than N ERROR/CRITICAL logs per service in a sliding window | Yes | `backend/src/anomalyDetector.js` |
@@ -28,22 +28,21 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 ```text
  simulator ──► Kafka (logs.raw, 3 partitions)
                  │
-                 ├─► indexer consumer ──► Elasticsearch ──► GET /api/logs
-                 │         └──► Socket.IO "new-log"
-                 │
-                 └─► anomaly detector (in-memory sliding window per service)
-                           │
-                           ▼
-                    alert engine ── Redis (dedup key + suppressed counter)
-                           │
-                           ├─► Slack (optional) + Socket.IO "new-incident"
-                           └─► MongoDB: incidents ──► causal linker ──► incident_links
-                                                          (reads trace logs from Elasticsearch)
-
- Express API (REST + Socket.IO)  ◄──►  React dashboard (Vite)
+   ┌─────────────┴──────────────┐
+   │ process: indexer           │ process: detector
+   │  Kafka ─► Elasticsearch    │  Kafka ─► sliding window (per service)
+   │  publishes "new-log"       │   ─► alert processor ── Redis (atomic dedup, counters)
+   │                            │   ─► MongoDB incidents ─► causal linker ─► incident_links
+   │                            │   ─► Slack (optional); publishes "new-incident"
+   └─────────────┬──────────────┴─────────────┘
+                 ▼
+        Redis pub/sub  (channel incident-analyzer:events)
+                 ▼
+ process: api  (Express REST + Socket.IO)  ◄──►  React dashboard (Vite)
+   relays "new-incident" immediately, "new-logs" in batches (≤ 1 per 250 ms)
 ```
 
-At the moment the API, the indexer and the detector all run **in one Node process** (`backend/src/server.js`). Splitting them is Phase 4 of the plan.
+The API, indexer and detector are **three separate processes** that share no memory. They coordinate only through Kafka, Redis, Mongo and Elasticsearch, so each can be restarted (or, later, scaled) on its own. Live events are fire-and-forget over Redis pub/sub: if the API is down, dashboards miss live updates, but no data is lost (it is in Elasticsearch/Mongo).
 
 ## Tech stack
 
@@ -58,8 +57,10 @@ incident-analyzer/
 ├── backend/
 │   ├── .env.example            # all configuration, documented
 │   └── src/
-│       ├── server.js           # Express + Socket.IO; also starts indexer + detector
-│       ├── consumer.js         # Kafka -> Elasticsearch indexer
+│       ├── apps/               # process entry points: api.js, indexer.js, detector.js
+│       ├── indexer.js          # Kafka -> Elasticsearch
+│       ├── events.js           # Redis pub/sub event bus (publisher + API-side relay with log batching)
+│       ├── lifecycle.js        # fail-fast startup + graceful SIGINT/SIGTERM shutdown
 │       ├── anomalyDetector.js  # Kafka consumer that feeds the detector
 │       ├── windowCounter.js    # pure sliding-window logic (unit-tested)
 │       ├── fingerprint.js      # alert identity for dedup (unit-tested)
@@ -67,11 +68,10 @@ incident-analyzer/
 │       ├── alertProcessor.js   # dedup -> incident -> notify -> link (all I/O injected, tested)
 │       ├── incidentLifecycle.js# atomic acknowledge/resolve + recurrence updates
 │       ├── notifier.js         # Slack + socket notification, never throws
-│       ├── app.js              # Express app factory (used by server.js and tests)
+│       ├── app.js              # Express app factory (used by apps/api.js and tests)
 │       ├── middleware/         # ObjectId validation
 │       ├── causalLinker.js     # trace-based incident linking (heuristic)
 │       ├── logger.js           # pino logger
-│       ├── socket.js           # Socket.IO instance holder
 │       ├── config/             # env.js (validated config), mongo, redis, elasticsearch, topics
 │       └── routes/             # logs.js, incidents.js (incidents + analytics + graph)
 ├── backend/test/               # Jest unit tests
@@ -99,8 +99,10 @@ cp frontend/.env.example frontend/.env
 # 3. Start infrastructure
 docker compose up -d
 
-# 4. Start the backend (API + Socket.IO + indexer + detector)
-cd backend && npm run api
+# 4. Start the backend: three processes (api, indexer, detector) in one terminal
+cd backend && npm run dev
+#    or run them separately, one terminal each:
+#    npm run api   |   npm run indexer   |   npm run detector
 
 # 5. Start the log simulator (new terminal). Press ENTER for 30s of chaos mode.
 cd simulator && node index.js
@@ -138,7 +140,7 @@ All backend settings are read once in [`backend/src/config/env.js`](backend/src/
 | GET | `/api/analytics/mttr-trend` | 7-day MTTR per service per day |
 | GET | `/api/analytics/leaderboard` | Incident count per service, 7 days |
 
-Socket.IO events pushed to the dashboard: `new-log`, `new-incident`.
+Socket.IO events pushed to the dashboard: `new-logs` (an array, batched) and `new-incident`.
 
 ## Known limitations
 
@@ -149,7 +151,8 @@ Stated plainly, because they matter more than the feature list:
 - **The detector is a fixed threshold** (default: more than 5 errors per service per 60 s) with in-memory state; it resets on restart.
 - **The detector still groups by service, not by error type:** it counts all of a service's ERROR/CRITICAL logs in the window, and the incident is labelled with whichever message crossed the threshold. Fixing this properly belongs with the ML classifier work.
 - **A recurrence that arrives while the first alert is still being saved** is only counted in the Redis suppressed counter, not on the incident.
-- **One process does everything,** and logs are indexed one at a time with no retry or dead-letter handling, so the "scalable" parts of the design are not yet exercised.
+- **Ingestion is not yet robust:** logs are indexed one at a time with no batching, retry or dead-letter handling, and the detector's window lives in process memory (resets on restart). The processes are now separate, but scaling them out has not been exercised.
+- **Live events can be lost:** Redis pub/sub does not buffer, so dashboards miss events while the API is down or reconnecting.
 - **No authentication, no pagination, no input validation** on the API; CORS is limited to one configured origin.
 - **Thin test coverage outside the alert path:** the log routes, analytics routes, graph BFS, indexer and causal linker have no tests, and nothing is tested against real Kafka/ES/Mongo/Redis.
 - **Dashboard gaps:** no UI yet for acknowledging/resolving incidents, MTTR, or analytics; the header's "Connected" indicator is static.

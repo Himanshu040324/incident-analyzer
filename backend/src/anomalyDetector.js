@@ -2,7 +2,8 @@
 const { Kafka } = require("kafkajs");
 const { processAlert } = require("./alertEngine");
 const { createWindowCounter, buildAlert } = require("./windowCounter");
-const { connectMongo } = require("./config/mongo");
+const { connectMongo, closeMongo } = require("./config/mongo");
+const redisClient = require("./config/redis");
 const config = require("./config/env");
 const logger = require("./logger");
 
@@ -43,4 +44,10 @@ async function run() {
   });
 }
 
-module.exports = { run };
+async function stop() {
+  await consumer.disconnect();
+  await closeMongo();
+  await redisClient.quit();
+}
+
+module.exports = { run, stop };

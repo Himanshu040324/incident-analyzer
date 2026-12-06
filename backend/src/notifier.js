@@ -1,6 +1,9 @@
 // Outbound notifications for a newly created incident. Never throws:
 // the incident already exists, a failed Slack call must not undo or retry it.
-function createNotifier({ slackWebhookUrl, httpPost, getIo, logger }) {
+//
+// `publish(type, payload)` is the event bus (Redis pub/sub); the API process
+// relays "new-incident" to connected dashboards.
+function createNotifier({ slackWebhookUrl, httpPost, publish, logger }) {
   return async function notify(incident) {
     logger.warn(
       { service: incident.service, errorType: incident.errorType, severity: incident.severity },
@@ -19,12 +22,8 @@ function createNotifier({ slackWebhookUrl, httpPost, getIo, logger }) {
       logger.debug("SLACK_WEBHOOK_URL not set; skipping Slack notification");
     }
 
-    try {
-      // Emit the saved incident (with _id) so the dashboard can open its details.
-      getIo().emit("new-incident", { ...incident, _id: String(incident._id) });
-    } catch (err) {
-      logger.debug({ err: err.message }, "socket not initialised; skipping new-incident emit");
-    }
+    // Publish the saved incident (with a string _id) so the dashboard can open its details.
+    await publish("new-incident", { ...incident, _id: String(incident._id) });
   };
 }
 

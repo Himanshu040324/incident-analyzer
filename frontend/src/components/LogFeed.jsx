@@ -13,13 +13,14 @@ export default function LogFeed() {
   const feedRef = useRef(null);
 
   useEffect(() => {
-    const handler = (log) => {
-      setLogs((prev) => [...prev.slice(-199), log]);
+    // The API sends logs in batches (at most one every ~250 ms)
+    const handler = (batch) => {
+      setLogs((prev) => [...prev, ...batch].slice(-200));
     };
 
-    socket.on("new-log", handler);
+    socket.on("new-logs", handler);
 
-    return () => socket.off("new-log", handler);
+    return () => socket.off("new-logs", handler);
   }, []);
 
   useEffect(() => {

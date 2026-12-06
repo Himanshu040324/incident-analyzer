@@ -28,6 +28,11 @@ async function connectMongo() {
   return db;
 }
 
+async function closeMongo() {
+  await client.close();
+  db = undefined;
+}
+
 function getDb() {
   if (!db)
     throw new Error("MongoDB not initialized — call connectMongo() first");
@@ -35,4 +40,4 @@ function getDb() {
   return db;
 }
 
-module.exports = { connectMongo, getDb };
+module.exports = { connectMongo, closeMongo, getDb };
