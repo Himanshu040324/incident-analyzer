@@ -1,5 +1,5 @@
 const { getDb } = require("./config/mongo");
-const { esClient, INDEX_NAME } = require("./config/elasticsearch");
+const { esClient, SEARCH_INDEX } = require("./config/elasticsearch");
 const logger = require("./logger");
 
 const CAUSAL_WINDOW_MS = 5000;
@@ -26,7 +26,8 @@ async function linkCausalIncidents(newIncident) {
 
   for (const traceId of newIncident.traceIds || []) {
     const { hits } = await esClient.search({
-      index: INDEX_NAME,
+      index: SEARCH_INDEX,
+      allow_no_indices: true,
       size: 50,
       sort: [{ timestamp: "asc" }],
       query: {

@@ -1,7 +1,9 @@
-// import
+// Kafka consumer feeding the burst detector. Runs as its own process (see apps/detector.js).
+// Logic lives in detectorCore.js / windowCounter.js; this file wires the real clients.
 const { Kafka } = require("kafkajs");
 const { processAlert } = require("./alertEngine");
-const { createWindowCounter, buildAlert } = require("./windowCounter");
+const { createWindowCounter, createRedisWindowStore } = require("./windowCounter");
+const { createDetector } = require("./detectorCore");
 const { connectMongo, closeMongo } = require("./config/mongo");
 const redisClient = require("./config/redis");
 const config = require("./config/env");
@@ -10,37 +12,27 @@ const logger = require("./logger");
 const kafka = new Kafka({ brokers: config.kafka.brokers });
 const consumer = kafka.consumer({ groupId: config.kafka.detectorGroupId });
 
-const WINDOW_MS = config.detector.windowMs;
-const ERROR_THRESHOLD = config.detector.errorThreshold;
-
+// Window state lives in Redis, so a restart or rebalance doesn't forget recent errors.
 const windowCounter = createWindowCounter({
-  windowMs: WINDOW_MS,
-  threshold: ERROR_THRESHOLD,
+  store: createRedisWindowStore(redisClient),
+  windowMs: config.detector.windowMs,
+  threshold: config.detector.errorThreshold,
 });
 
+const detector = createDetector({ windowCounter, processAlert, logger });
+
 async function run() {
-  // Connect to MongoDB before processing alerts
   await connectMongo();
   await consumer.connect();
-  await consumer.subscribe({ topic: config.kafka.topic, fromBeginning: false });
+  await consumer.subscribe({ topic: config.kafka.topic, fromBeginning: config.kafka.detectorFromBeginning });
 
   logger.info(
-    `Anomaly detector watching for >${ERROR_THRESHOLD} errors / ${WINDOW_MS / 1000}s per service`
+    `Anomaly detector watching for >${config.detector.errorThreshold} errors / ${config.detector.windowMs / 1000}s per service`,
   );
 
   await consumer.run({
-    eachMessage: async ({ message }) => {
-      const log = JSON.parse(message.value.toString());
-
-      // Only consider ERROR and CRITICAL logs
-      if (log.level !== "ERROR" && log.level !== "CRITICAL") return;
-
-      const { entries, exceeded } = windowCounter.record(log.service, log);
-
-      if (exceeded) {
-        await processAlert(buildAlert(log.service, log, entries));
-      }
-    },
+    eachMessage: async ({ partition, message }) =>
+      detector.handleMessage({ value: message.value, partition, offset: message.offset }),
   });
 }
 

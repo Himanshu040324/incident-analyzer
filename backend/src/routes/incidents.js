@@ -6,7 +6,7 @@ const { validateObjectId } = require("../middleware/validateObjectId");
 const { transitionIncident } = require("../incidentLifecycle");
 const redisClient = require("../config/redis");
 
-const { esClient, INDEX_NAME } = require("../config/elasticsearch");
+const { esClient, SEARCH_INDEX } = require("../config/elasticsearch");
 
 const router = express.Router();
 
@@ -258,7 +258,8 @@ router.get("/analytics/summary", async (req, res) => {
 
     // Elasticsearch: unique services monitored
     const esAgg = await esClient.search({
-      index: INDEX_NAME,
+      index: SEARCH_INDEX,
+      allow_no_indices: true,
       size: 0,
       aggs: {
         services: {

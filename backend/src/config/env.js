@@ -42,11 +42,18 @@ const config = Object.freeze({
     partitions: num("KAFKA_PARTITIONS", 3),
     indexerGroupId: str("KAFKA_INDEXER_GROUP", "es-indexer-group"),
     detectorGroupId: str("KAFKA_DETECTOR_GROUP", "anomaly-detector-group"),
+    // Only matters for a consumer group with no committed offset (first start).
+    // Existing groups always resume from their committed offset.
+    // Indexer: true is safe (writes are idempotent). Detector: false, because replaying
+    // old errors through a live window would fire alerts for events that are long over.
+    indexerFromBeginning: str("KAFKA_INDEXER_FROM_BEGINNING", "true") === "true",
+    detectorFromBeginning: str("KAFKA_DETECTOR_FROM_BEGINNING", "false") === "true",
   },
 
   elasticsearch: {
     node: str("ELASTICSEARCH_URL", "http://localhost:9200"),
-    index: str("ELASTICSEARCH_INDEX", "logs"),
+    index: str("ELASTICSEARCH_INDEX", "logs"), // prefix: documents go to <prefix>-YYYY.MM.DD
+    retentionDays: num("LOG_RETENTION_DAYS", 7),
   },
 
   mongo: {

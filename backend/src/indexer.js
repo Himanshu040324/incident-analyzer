@@ -4,7 +4,7 @@ const { Kafka } = require("kafkajs");
 const config = require("./config/env");
 const logger = require("./logger");
 const redisClient = require("./config/redis");
-const { esClient, INDEX_NAME, ensureIndex } = require("./config/elasticsearch");
+const { esClient, logIndexFor, ensureLogStorage } = require("./config/elasticsearch");
 const { createEventPublisher, EVENTS } = require("./events");
 const { createBatchProcessor, handleBatch, toDlqMessages } = require("./indexerCore");
 
@@ -23,17 +23,17 @@ const processor = createBatchProcessor({
     await producer.send({ topic: config.kafka.dlqTopic, messages: toDlqMessages(dead) });
     logger.warn({ count: dead.length, topic: config.kafka.dlqTopic }, "messages sent to dead-letter topic");
   },
-  indexName: INDEX_NAME,
+  indexFor: logIndexFor,
   topic: config.kafka.topic,
   retry: { retries: config.indexer.maxRetries, baseMs: config.indexer.retryBaseMs },
   logger,
 });
 
 async function run() {
-  await ensureIndex();
+  await ensureLogStorage();
   await producer.connect();
   await consumer.connect();
-  await consumer.subscribe({ topic: config.kafka.topic, fromBeginning: false });
+  await consumer.subscribe({ topic: config.kafka.topic, fromBeginning: config.kafka.indexerFromBeginning });
 
   logger.info(
     `Indexer consuming ${config.kafka.topic} -> Elasticsearch (bulk ${config.indexer.bulkSize}, wait ${config.indexer.maxWaitMs}ms)`,

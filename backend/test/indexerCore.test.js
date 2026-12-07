@@ -25,7 +25,7 @@ function setup(overrides = {}) {
     bulk: jest.fn().mockImplementation(async ({ operations }) => okResponse(operations.length / 2)),
     publishLog: jest.fn().mockResolvedValue(),
     sendToDlq: jest.fn().mockResolvedValue(),
-    indexName: "logs",
+    indexFor: (log) => `logs-${log.timestamp.slice(0, 10)}`,
     topic: TOPIC,
     retry: { retries: 3, baseMs: 1, sleep: async () => {} },
     logger: silentLogger,
@@ -91,9 +91,9 @@ describe("createBatchProcessor.processChunk", () => {
     expect(deps.bulk).toHaveBeenCalledTimes(1);
     const ops = deps.bulk.mock.calls[0][0].operations;
     expect(ops).toHaveLength(6);
-    expect(ops[0]).toEqual({ index: { _index: "logs", _id: "logs.raw-1-10" } });
+    expect(ops[0]).toEqual({ index: { _index: "logs-2026-01-01", _id: "logs.raw-1-10" } });
     expect(ops[1]).toMatchObject({ service: "payment-service" });
-    expect(ops[4]).toEqual({ index: { _index: "logs", _id: "logs.raw-1-12" } });
+    expect(ops[4]).toEqual({ index: { _index: "logs-2026-01-01", _id: "logs.raw-1-12" } });
     expect(r).toEqual({ indexed: 3, deadLettered: 0 });
   });
 

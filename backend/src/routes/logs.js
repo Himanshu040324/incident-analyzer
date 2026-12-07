@@ -1,6 +1,6 @@
 const express = require('express');
 const logger = require("../logger");
-const { esClient, INDEX_NAME } = require('../config/elasticsearch');
+const { esClient, SEARCH_INDEX } = require('../config/elasticsearch');
 const router = express.Router();
 
 // GET /api/logs?service=payment-service&level=ERROR&from=...&to=...&q=timeout
@@ -26,7 +26,9 @@ router.get('/logs', async (req, res) => {
 
   try {
     const result = await esClient.search({
-      index: INDEX_NAME,
+      index: SEARCH_INDEX,
+      ignore_unavailable: true,
+      allow_no_indices: true,
       size: Number(size),
       sort: [{ timestamp: 'desc' }],
       query: {

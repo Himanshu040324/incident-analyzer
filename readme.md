@@ -14,7 +14,7 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 | Index logs into Elasticsearch: bulk, idempotent (`_id` = topic-partition-offset), retried with backoff, poison messages to a dead-letter topic | Yes | `backend/src/indexer.js`, `indexerCore.js` |
 | Search/filter logs (service, level, text, time range) | Yes | `GET /api/logs`, `SearchFilters.jsx` |
 | Live log feed over Socket.IO | Yes | `LogFeed.jsx` |
-| Burst detection: more than N ERROR/CRITICAL logs per service in a sliding window | Yes | `backend/src/anomalyDetector.js` |
+| Burst detection: more than N ERROR/CRITICAL logs per service in a sliding window kept in Redis (survives restarts, idempotent per Kafka offset, skips malformed messages) | Yes | `backend/src/detectorCore.js`, `windowCounter.js` |
 | Alert deduplication (atomic Redis `SET NX EX`) + suppressed counter; recurrences update the open incident | Yes | `backend/src/alertEngine.js` |
 | Incidents stored in MongoDB, live "new incident" events | Yes | `alertEngine.js`, `IncidentsPanel.jsx` |
 | Optional Slack notification | Yes (set `SLACK_WEBHOOK_URL`) | `alertEngine.js` |
@@ -30,7 +30,7 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
                  │
    ┌─────────────┴──────────────┐
    │ process: indexer           │ process: detector
-   │  Kafka ─► ES bulk (+DLQ)   │  Kafka ─► sliding window (per service)
+   │  Kafka ─► ES bulk (+DLQ)   │  Kafka ─► sliding window (Redis sorted sets)
    │  publishes "new-log"       │   ─► alert processor ── Redis (atomic dedup, counters)
    │                            │   ─► MongoDB incidents ─► causal linker ─► incident_links
    │                            │   ─► Slack (optional); publishes "new-incident"
@@ -63,8 +63,10 @@ incident-analyzer/
 │       ├── retry.js            # exponential backoff with jitter
 │       ├── events.js           # Redis pub/sub event bus (publisher + API-side relay with log batching)
 │       ├── lifecycle.js        # fail-fast startup + graceful SIGINT/SIGTERM shutdown
-│       ├── anomalyDetector.js  # Kafka consumer that feeds the detector
-│       ├── windowCounter.js    # pure sliding-window logic (unit-tested)
+│       ├── anomalyDetector.js  # Kafka consumer wiring for the detector
+│       ├── detectorCore.js     # per-message detector logic (tested)
+│       ├── windowCounter.js    # sliding window over a memory or Redis store (tested)
+│       ├── logIndex.js         # daily index names + ILM retention policy/template builders
 │       ├── fingerprint.js      # alert identity for dedup (unit-tested)
 │       ├── alertEngine.js      # wires the real Redis/Mongo/Slack/socket into the processor
 │       ├── alertProcessor.js   # dedup -> incident -> notify -> link (all I/O injected, tested)
@@ -74,7 +76,7 @@ incident-analyzer/
 │       ├── middleware/         # ObjectId validation
 │       ├── causalLinker.js     # trace-based incident linking (heuristic)
 │       ├── logger.js           # pino logger
-│       ├── config/             # env.js (validated config), mongo, redis, elasticsearch, topics
+│       ├── config/             # env.js (validated config), mongo + indexes.js, redis, elasticsearch, topics
 │       └── routes/             # logs.js, incidents.js (incidents + analytics + graph)
 ├── backend/test/               # Jest unit tests
 ├── .github/workflows/ci.yml    # lint + test + build on every push/PR
@@ -137,6 +139,13 @@ The indexer (`backend/src/indexerCore.js`) is **at-least-once and idempotent**:
 
 Nothing consumes or replays `logs.dlq` yet; inspect it with any Kafka consumer (for example `kafka-console-consumer --topic logs.dlq`).
 
+## Storage and retention
+
+- **Elasticsearch:** logs are written to **daily indices** (`logs-YYYY.MM.DD`, named from each log's own UTC timestamp so a replayed message lands in the same index). An index template gives every one the mapping, one shard and no replicas, and an ILM policy (`logs-retention`) deletes an index `LOG_RETENTION_DAYS` (default 7) after it was created. The API searches `logs-*`. A plain index named `logs` from older versions is no longer read or written and never expires; the indexer warns if it exists, and you can delete it.
+- **MongoDB:** the `incidents` and `incident_links` collections have indexes matching the queries the app actually runs (recurrence lookup, open-incident list, latest-incident-by-service, analytics ranges, graph traversal). They are created at startup and were checked with `explain()`: no collection scans. Incidents themselves have no expiry yet.
+- **Detector window:** one Redis sorted set per service (`window:<service>`), scored by time, with a TTL so idle services clean up. Entries are keyed by Kafka `partition-offset`, so a redelivered message is counted once, and a restarted or second detector instance sees the same state.
+- **Where a new consumer group starts:** `KAFKA_INDEXER_FROM_BEGINNING=true` (safe, writes are idempotent) and `KAFKA_DETECTOR_FROM_BEGINNING=false` (replaying old errors would raise alerts for events that are long over). Groups that already have committed offsets ignore both and resume where they left off.
+
 ## Configuration
 
 All backend settings are read once in [`backend/src/config/env.js`](backend/src/config/env.js), validated at startup (a malformed value fails fast), and documented in [`backend/.env.example`](backend/.env.example): Kafka brokers/topic/groups, Elasticsearch URL/index, Mongo URI/DB, Redis host/port, API port, CORS origin, detector window/threshold/dedup TTL, log level, and the optional Slack webhook. The simulator honours `KAFKA_BROKERS` and `KAFKA_TOPIC`; the frontend honours `VITE_API_URL`.
@@ -165,7 +174,9 @@ Stated plainly, because they matter more than the feature list:
 - **The detector is a fixed threshold** (default: more than 5 errors per service per 60 s) with in-memory state; it resets on restart.
 - **The detector still groups by service, not by error type:** it counts all of a service's ERROR/CRITICAL logs in the window, and the incident is labelled with whichever message crossed the threshold. Fixing this properly belongs with the ML classifier work.
 - **A recurrence that arrives while the first alert is still being saved** is only counted in the Redis suppressed counter, not on the incident.
-- **The detector is not yet robust:** its window lives in process memory (resets on restart), it does not guard against malformed messages, and it has no retry/DLQ. (The indexer does; see [Ingestion guarantees](#ingestion-guarantees).) Scaling the processes out has not been exercised.
+- **The detector's window uses processing time, not event time.** After downtime, a backlog is counted as if it all just happened, which can raise a burst of alerts for old errors. Using the logs' own timestamps would fix this.
+- **The detector counts all of a service's errors together** and labels the incident with whichever message crossed the threshold (a service with three error messages can open up to three incidents).
+- **Retention deletion has not been observed,** only that the policy is accepted and attached (ILM runs every 10 minutes and the policy waits 7 days). Mongo incidents never expire.
 - **Verified live, with gaps.** The pipeline has been run against real Kafka/Elasticsearch/Redis/Mongo (live feed, DLQ routing, an Elasticsearch outage with zero lost offsets, backlog drain after a restart). Not yet verified: more than one partition or consumer instance (the local `logs.raw` topic only had 1 partition), and graceful SIGINT/SIGTERM shutdown (Windows cannot deliver those signals to Node).
 - **Partition count is not enforced:** `ensureTopics` creates `logs.raw` with 3 partitions but cannot change an existing topic; it logs a warning if the partition count is lower than configured.
 - **No DLQ tooling:** dead-lettered logs are kept but there is no UI or replay command.

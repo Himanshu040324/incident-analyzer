@@ -1,35 +1,75 @@
-// Pure sliding-window error counter. No I/O, injectable clock, easy to test.
+// Sliding-window error counter with pluggable state.
 //
-// Behaviour (kept identical to the original inline detector):
-//  - entries older than windowMs are pruned (an entry exactly windowMs old is kept)
-//  - the threshold is exceeded when the entry count is strictly greater than `threshold`
-//  - state is tracked per service
+// Semantics (unchanged since the original in-memory detector):
+//  - an entry exactly windowMs old is still counted
+//  - the threshold is exceeded when the count is strictly greater than `threshold`
+//  - state is per service
+//
+// Entries are keyed by `entry.id` (Kafka partition-offset in production), so the
+// same message delivered twice is counted once. This makes at-least-once delivery safe.
+const crypto = require("crypto");
 
-function createWindowCounter({ windowMs, threshold, now = Date.now }) {
-  // service -> array of { time, message, traceId, level }
-  const windows = new Map();
+// In-memory store: tests and local single-process use.
+function createMemoryWindowStore() {
+  const windows = new Map(); // service -> Map(id -> { id, time, message, traceId, level })
 
-  function record(service, { message, traceId, level }) {
-    const t = now();
-    const kept = (windows.get(service) || []).filter((e) => t - e.time <= windowMs);
-    kept.push({ time: t, message, traceId, level });
-    windows.set(service, kept);
+  return {
+    async add(service, entry, now, windowMs) {
+      const w = windows.get(service) || new Map();
+      for (const [id, e] of w) if (now - e.time > windowMs) w.delete(id);
+      const id = entry.id ?? crypto.randomUUID();
+      w.set(id, { ...entry, id, time: now });
+      windows.set(service, w);
+      return [...w.values()].sort((a, b) => a.time - b.time);
+    },
+  };
+}
 
-    return { entries: kept, exceeded: kept.length > threshold };
-  }
+// Redis store: one sorted set per service, score = event time (ms). State survives
+// restarts and is shared by every detector instance. MULTI makes prune+add+read atomic.
+function createRedisWindowStore(redis, { keyPrefix = "window:" } = {}) {
+  return {
+    async add(service, entry, now, windowMs) {
+      const key = `${keyPrefix}${service}`;
+      const id = entry.id ?? crypto.randomUUID();
+      // The member excludes the time, so a redelivered message maps to the same member
+      // (ZADD just refreshes its score) instead of adding a second one.
+      const member = JSON.stringify({ id, message: entry.message, traceId: entry.traceId, level: entry.level });
 
-  function size(service) {
-    return (windows.get(service) || []).length;
-  }
+      const results = await redis
+        .multi()
+        .zremrangebyscore(key, "-inf", `(${now - windowMs}`) // drop entries strictly older than the window
+        .zadd(key, now, member)
+        .zrange(key, 0, -1, "WITHSCORES")
+        .pexpire(key, windowMs * 2) // idle services clean themselves up
+        .exec();
 
-  return { record, size };
+      for (const [err] of results) if (err) throw err;
+
+      const flat = results[2][1]; // [member, score, member, score, ...]
+      const entries = [];
+      for (let i = 0; i < flat.length; i += 2) {
+        entries.push({ ...JSON.parse(flat[i]), time: Number(flat[i + 1]) });
+      }
+      return entries;
+    },
+  };
+}
+
+function createWindowCounter({ store, windowMs, threshold, now = Date.now }) {
+  return {
+    async record(service, entry) {
+      const entries = await store.add(service, entry, now(), windowMs);
+      return { entries, exceeded: entries.length > threshold };
+    },
+  };
 }
 
 // Build the alert payload for a service whose window has been exceeded.
 function buildAlert(service, log, entries, timestamp = new Date().toISOString()) {
   return {
     service,
-    errorType: log.message, // message acts as the error type (see Phase 2b for normalization)
+    errorType: log.message, // message acts as the error type (normalized in fingerprint.js)
     severity: entries.some((e) => e.level === "CRITICAL") ? "CRITICAL" : "WARNING",
     message: log.message,
     timestamp,
@@ -38,4 +78,4 @@ function buildAlert(service, log, entries, timestamp = new Date().toISOString())
   };
 }
 
-module.exports = { createWindowCounter, buildAlert };
+module.exports = { createWindowCounter, createMemoryWindowStore, createRedisWindowStore, buildAlert };

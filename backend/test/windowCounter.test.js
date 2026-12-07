@@ -1,90 +1,151 @@
-const { createWindowCounter, buildAlert } = require("../src/windowCounter");
+const RedisMock = require("ioredis-mock");
+const { createWindowCounter, createMemoryWindowStore, createRedisWindowStore, buildAlert } = require("../src/windowCounter");
 
 function makeClock(start = 1_000_000) {
   let t = start;
   return { now: () => t, advance: (ms) => (t += ms) };
 }
 
-const err = (over = {}) => ({ message: "boom", traceId: "t1", level: "ERROR", ...over });
+let seq = 0;
+// Each call is a distinct Kafka message unless an id is passed explicitly.
+const err = (over = {}) => ({ id: `0-${seq++}`, message: "boom", traceId: "t1", level: "ERROR", ...over });
 
-describe("createWindowCounter", () => {
-  test("does not exceed until entries are strictly greater than threshold", () => {
-    const clock = makeClock();
-    const c = createWindowCounter({ windowMs: 60000, threshold: 5, now: clock.now });
+const sharedRedis = new RedisMock(); // one connection; each test gets its own key prefix
+const stores = {
+  memory: () => createMemoryWindowStore(),
+  redis: () => createRedisWindowStore(sharedRedis, { keyPrefix: `w${Math.random()}:` }),
+};
 
+describe.each(Object.keys(stores))("createWindowCounter (%s store)", (storeName) => {
+  const make = (opts, clock) => createWindowCounter({ store: stores[storeName](), now: clock.now, ...opts });
+
+  test("does not exceed until entries are strictly greater than threshold", async () => {
+    const c = make({ windowMs: 60000, threshold: 5 }, makeClock());
     const results = [];
-    for (let i = 0; i < 6; i++) results.push(c.record("svc", err()).exceeded);
-
+    for (let i = 0; i < 6; i++) results.push((await c.record("svc", err())).exceeded);
     expect(results).toEqual([false, false, false, false, false, true]);
   });
 
-  test("keeps exceeding on every further error while the window is full", () => {
-    const clock = makeClock();
-    const c = createWindowCounter({ windowMs: 60000, threshold: 2, now: clock.now });
-    c.record("svc", err());
-    c.record("svc", err());
-    expect(c.record("svc", err()).exceeded).toBe(true);
-    expect(c.record("svc", err()).exceeded).toBe(true);
+  test("keeps exceeding on every further error while the window is full", async () => {
+    const c = make({ windowMs: 60000, threshold: 2 }, makeClock());
+    await c.record("svc", err());
+    await c.record("svc", err());
+    expect((await c.record("svc", err())).exceeded).toBe(true);
+    expect((await c.record("svc", err())).exceeded).toBe(true);
   });
 
-  test("prunes entries older than the window", () => {
+  test("prunes entries older than the window", async () => {
     const clock = makeClock();
-    const c = createWindowCounter({ windowMs: 1000, threshold: 2, now: clock.now });
-    c.record("svc", err());
-    c.record("svc", err());
+    const c = make({ windowMs: 1000, threshold: 2 }, clock);
+    await c.record("svc", err());
+    await c.record("svc", err());
     clock.advance(1001);
-
-    const r = c.record("svc", err());
+    const r = await c.record("svc", err());
     expect(r.entries).toHaveLength(1);
     expect(r.exceeded).toBe(false);
   });
 
-  test("keeps an entry exactly windowMs old (boundary is inclusive)", () => {
+  test("keeps an entry exactly windowMs old (boundary is inclusive)", async () => {
     const clock = makeClock();
-    const c = createWindowCounter({ windowMs: 1000, threshold: 5, now: clock.now });
-    c.record("svc", err());
+    const c = make({ windowMs: 1000, threshold: 5 }, clock);
+    await c.record("svc", err());
     clock.advance(1000);
-    expect(c.record("svc", err()).entries).toHaveLength(2);
+    expect((await c.record("svc", err())).entries).toHaveLength(2);
   });
 
-  test("drops an entry one millisecond past the window", () => {
+  test("drops an entry one millisecond past the window", async () => {
     const clock = makeClock();
-    const c = createWindowCounter({ windowMs: 1000, threshold: 5, now: clock.now });
-    c.record("svc", err());
+    const c = make({ windowMs: 1000, threshold: 5 }, clock);
+    await c.record("svc", err());
     clock.advance(1001);
-    expect(c.record("svc", err()).entries).toHaveLength(1);
+    expect((await c.record("svc", err())).entries).toHaveLength(1);
   });
 
-  test("tracks each service independently", () => {
-    const clock = makeClock();
-    const c = createWindowCounter({ windowMs: 60000, threshold: 2, now: clock.now });
-    for (let i = 0; i < 3; i++) c.record("a", err());
-    const b = c.record("b", err());
-
+  test("tracks each service independently", async () => {
+    const c = make({ windowMs: 60000, threshold: 2 }, makeClock());
+    for (let i = 0; i < 3; i++) await c.record("a", err());
+    const b = await c.record("b", err());
     expect(b.exceeded).toBe(false);
-    expect(c.size("a")).toBe(3);
-    expect(c.size("b")).toBe(1);
+    expect(b.entries).toHaveLength(1);
   });
 
-  test("size is 0 for an unknown service", () => {
-    const c = createWindowCounter({ windowMs: 1000, threshold: 1 });
-    expect(c.size("nope")).toBe(0);
+  test("returns message, traceId, level and the event time on each entry", async () => {
+    const c = make({ windowMs: 1000, threshold: 5 }, makeClock(42));
+    const { entries } = await c.record("svc", err({ id: "0-7", message: "m", traceId: "tx", level: "CRITICAL" }));
+    expect(entries[0]).toEqual({ id: "0-7", time: 42, message: "m", traceId: "tx", level: "CRITICAL" });
   });
 
-  test("records message, traceId and level on each entry", () => {
-    const clock = makeClock(42);
-    const c = createWindowCounter({ windowMs: 1000, threshold: 5, now: clock.now });
-    const { entries } = c.record("svc", err({ message: "m", traceId: "tx", level: "CRITICAL" }));
-    expect(entries[0]).toEqual({ time: 42, message: "m", traceId: "tx", level: "CRITICAL" });
-  });
-
-  test("a window that fully expires resets the count", () => {
+  test("entries come back oldest first", async () => {
     const clock = makeClock();
-    const c = createWindowCounter({ windowMs: 1000, threshold: 1, now: clock.now });
-    c.record("svc", err());
-    expect(c.record("svc", err()).exceeded).toBe(true);
+    const c = make({ windowMs: 60000, threshold: 99 }, clock);
+    await c.record("svc", err({ traceId: "first" }));
+    clock.advance(10);
+    await c.record("svc", err({ traceId: "second" }));
+    clock.advance(10);
+    const { entries } = await c.record("svc", err({ traceId: "third" }));
+    expect(entries.map((e) => e.traceId)).toEqual(["first", "second", "third"]);
+  });
+
+  test("a window that fully expires resets the count", async () => {
+    const clock = makeClock();
+    const c = make({ windowMs: 1000, threshold: 1 }, clock);
+    await c.record("svc", err());
+    expect((await c.record("svc", err())).exceeded).toBe(true);
     clock.advance(5000);
-    expect(c.record("svc", err()).exceeded).toBe(false);
+    expect((await c.record("svc", err())).exceeded).toBe(false);
+  });
+
+  test("IDEMPOTENT: the same Kafka message delivered twice is counted once", async () => {
+    const c = make({ windowMs: 60000, threshold: 1 }, makeClock());
+    const dup = err({ id: "0-100" });
+    await c.record("svc", dup);
+    const again = await c.record("svc", dup); // redelivery
+    expect(again.entries).toHaveLength(1);
+    expect(again.exceeded).toBe(false);
+  });
+
+  test("entries without an id are all counted", async () => {
+    const c = make({ windowMs: 60000, threshold: 99 }, makeClock());
+    await c.record("svc", { message: "m", traceId: "t", level: "ERROR" });
+    const r = await c.record("svc", { message: "m", traceId: "t", level: "ERROR" });
+    expect(r.entries).toHaveLength(2);
+  });
+});
+
+describe("redis window store: shared, durable state", () => {
+  test("a second detector process (new store, same Redis) sees the first one's entries", async () => {
+    const redis = new RedisMock();
+    const clock = makeClock();
+    const mk = () => createWindowCounter({ store: createRedisWindowStore(redis), windowMs: 60000, threshold: 3, now: clock.now });
+
+    const first = mk();
+    for (let i = 0; i < 3; i++) await first.record("svc", err());
+
+    // "restart": brand-new counter and store objects, nothing in memory
+    const restarted = mk();
+    const r = await restarted.record("svc", err());
+    expect(r.entries).toHaveLength(4);
+    expect(r.exceeded).toBe(true);
+  });
+
+  test("sets an expiry so idle services don't leak keys", async () => {
+    const redis = new RedisMock();
+    const c = createWindowCounter({ store: createRedisWindowStore(redis, { keyPrefix: "k:" }), windowMs: 5000, threshold: 1, now: Date.now });
+    await c.record("svc", err());
+    const ttl = await redis.pttl("k:svc");
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThanOrEqual(10000);
+  });
+
+  test("propagates a Redis failure instead of swallowing it (so Kafka redelivers)", async () => {
+    const broken = {
+      multi: () => ({
+        zremrangebyscore() { return this; }, zadd() { return this; }, zrange() { return this; }, pexpire() { return this; },
+        exec: async () => [[new Error("READONLY")], [null], [null, []], [null]],
+      }),
+    };
+    const c = createWindowCounter({ store: createRedisWindowStore(broken), windowMs: 1000, threshold: 1 });
+    await expect(c.record("svc", err())).rejects.toThrow("READONLY");
   });
 });
 

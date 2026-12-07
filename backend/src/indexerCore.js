@@ -76,7 +76,8 @@ class RetryableBulkError extends Error {
 
 // ---- processor ----------------------------------------------------------------
 
-function createBatchProcessor({ bulk, publishLog, sendToDlq, indexName, topic, retry = {}, logger }) {
+// indexFor(log) -> name of the index this log belongs in (deterministic, so replays overwrite).
+function createBatchProcessor({ bulk, publishLog, sendToDlq, indexFor, topic, retry = {}, logger }) {
   const retryOptions = {
     ...retry,
     onRetry: (err, attempt, delay) =>
@@ -88,7 +89,7 @@ function createBatchProcessor({ bulk, publishLog, sendToDlq, indexName, topic, r
     const rejected = [];
 
     await retryWithBackoff(async () => {
-      const operations = pending.flatMap((e) => [{ index: { _index: indexName, _id: e.id } }, e.log]);
+      const operations = pending.flatMap((e) => [{ index: { _index: indexFor(e.log), _id: e.id } }, e.log]);
       const response = await bulk({ operations });
 
       const result = classifyBulkResult(response, pending);

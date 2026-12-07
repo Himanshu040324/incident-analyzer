@@ -107,6 +107,8 @@ an **ML classifier that decides whether an incoming log is a real incident-worth
 4. Retry with exponential backoff on ES errors. Only commit offsets after the bulk succeeds.
 5. Graceful shutdown on SIGINT/SIGTERM: flush the buffer, commit offsets, disconnect.
 
+> **Status:** Step 4c done and verified live (185 tests): Redis window state (survives restart, idempotent), malformed-message handling, `fromBeginning` decided per consumer, Mongo indexes confirmed by `explain()`, daily ES indices + ILM delete policy. Retention deletion itself not observed (needs 7 days). Phase 4 is complete.
+
 **Step 4c: detector state and replay**
 1. Move the sliding-window state from an in-memory `Map` to Redis (sorted set per service, scored by timestamp), so a restart or rebalance doesn't reset it.
 2. Make the detector handle a malformed message without throwing.

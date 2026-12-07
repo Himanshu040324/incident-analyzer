@@ -9,7 +9,7 @@ jest.mock("../src/config/mongo", () => ({
   getDb: () => ({ collection: () => mockIncidents }),
 }));
 jest.mock("../src/config/redis", () => ({ get: jest.fn().mockResolvedValue("3") }));
-jest.mock("../src/config/elasticsearch", () => ({ esClient: {}, INDEX_NAME: "logs" }));
+jest.mock("../src/config/elasticsearch", () => ({ esClient: {}, SEARCH_INDEX: "logs-*" }));
 jest.mock("../src/logger", () => ({ debug() {}, info() {}, warn() {}, error() {} }));
 
 const { createApp } = require("../src/app");
