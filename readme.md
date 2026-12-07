@@ -22,6 +22,7 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 | Acknowledge / resolve incidents; idle incidents auto-resolve after `INCIDENT_IDLE_CLOSE_MS` (15 min) | API only, no UI | `PATCH /api/incidents/:id`, `idleCloser.js` |
 | Labeled dataset generator for the future ML classifier (8 scenario types, split by scenario) | Yes, see [docs/dataset.md](docs/dataset.md) | `simulator/dataset.js` |
 | MTTR trend, leaderboard, summary analytics | API only, no UI | `GET /api/analytics/*` |
+| ML incident classifier (offline): features, rule baselines, gradient boosting, held-out evaluation; **not wired into the detector yet** | Offline only; precision 0.92 / recall 0.99 on synthetic held-out scenarios, see [docs/ml-evaluation.md](docs/ml-evaluation.md) | `ml/` |
 | Simulator with a service dependency graph; chaos mode breaks one service and its callers fail because of it (press Enter, or use flags) | Yes | `simulator/` |
 
 ## Architecture

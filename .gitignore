@@ -8,3 +8,7 @@ coverage/
 # ML artifacts (added in Phase 7)
 ml/data/
 ml/**/__pycache__/
+
+ml/.venv/
+ml/.pytest_cache/
+ml/data_seed*/

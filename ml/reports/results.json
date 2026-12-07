@@ -1,0 +1,516 @@
+{
+  "schemaVersion": 1,
+  "modelVersion": "v1",
+  "minPrecision": 0.9,
+  "baselines": {
+    "all_incident": {
+      "precision": 0.4336,
+      "recall": 1.0,
+      "f1": 0.6049,
+      "tp": 7404,
+      "fp": 9673,
+      "fn": 0,
+      "tn": 0
+    },
+    "current_rule (err_60 > 5)": {
+      "precision": 0.5142,
+      "recall": 0.9926,
+      "f1": 0.6774,
+      "tp": 7349,
+      "fp": 6944,
+      "fn": 55,
+      "tn": 2729
+    },
+    "tuned_rule (err_30 > 40, tuned on val)": {
+      "precision": 0.9069,
+      "recall": 0.6421,
+      "f1": 0.7519,
+      "tp": 4754,
+      "fp": 488,
+      "fn": 2650,
+      "tn": 9185
+    }
+  },
+  "trials": [
+    {
+      "name": "LogReg C=0.1 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.9793
+    },
+    {
+      "name": "LogReg C=1.0 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.9817
+    },
+    {
+      "name": "LogReg C=10.0 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.982
+    },
+    {
+      "name": "HistGB depth=3 iters=100 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.9888
+    },
+    {
+      "name": "HistGB depth=3 iters=250 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.9909
+    },
+    {
+      "name": "HistGB depth=5 iters=100 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.9922
+    },
+    {
+      "name": "HistGB depth=5 iters=250 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.992
+    },
+    {
+      "name": "LogReg C=0.1 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9798
+    },
+    {
+      "name": "LogReg C=1.0 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9828
+    },
+    {
+      "name": "LogReg C=10.0 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9839
+    },
+    {
+      "name": "HistGB depth=3 iters=100 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9892
+    },
+    {
+      "name": "HistGB depth=3 iters=250 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9913
+    },
+    {
+      "name": "HistGB depth=5 iters=100 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9919
+    },
+    {
+      "name": "HistGB depth=5 iters=250 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9916
+    }
+  ],
+  "selected": {
+    "name": "HistGB depth=5 iters=100 [numeric]",
+    "featureSet": "numeric",
+    "val_pr_auc": 0.9922
+  },
+  "operating_point": {
+    "threshold": 0.0941,
+    "precision_target_met_on_val": true,
+    "val": {
+      "precision": 0.9,
+      "recall": 0.9902,
+      "f1": 0.943,
+      "tp": 5574,
+      "fp": 619,
+      "fn": 55,
+      "tn": 9221
+    }
+  },
+  "test": {
+    "model_at_precision_target": {
+      "precision": 0.9169,
+      "recall": 0.9916,
+      "f1": 0.9528,
+      "tp": 7342,
+      "fp": 665,
+      "fn": 62,
+      "tn": 9008
+    },
+    "model_at_best_f1_threshold": {
+      "precision": 0.9715,
+      "recall": 0.9774,
+      "f1": 0.9745,
+      "tp": 7237,
+      "fp": 212,
+      "fn": 167,
+      "tn": 9461
+    },
+    "pr_auc": 0.9927,
+    "per_type": [
+      {
+        "type": "deploy_spike",
+        "rows": 799,
+        "incident_rows": 0,
+        "flagged": 118,
+        "tp": 0,
+        "fp": 118,
+        "fn": 0,
+        "tn": 681,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      {
+        "type": "incident_amid_noise",
+        "rows": 4483,
+        "incident_rows": 2237,
+        "flagged": 2359,
+        "tp": 2218,
+        "fp": 141,
+        "fn": 19,
+        "tn": 2105,
+        "precision": 0.9402,
+        "recall": 0.9915
+      },
+      {
+        "type": "noisy_service",
+        "rows": 2965,
+        "incident_rows": 0,
+        "flagged": 40,
+        "tp": 0,
+        "fp": 40,
+        "fn": 0,
+        "tn": 2925,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      {
+        "type": "outage_cascade",
+        "rows": 3491,
+        "incident_rows": 2639,
+        "flagged": 2675,
+        "tp": 2612,
+        "fp": 63,
+        "fn": 27,
+        "tn": 789,
+        "precision": 0.9764,
+        "recall": 0.9898
+      },
+      {
+        "type": "quiet",
+        "rows": 771,
+        "incident_rows": 0,
+        "flagged": 47,
+        "tp": 0,
+        "fp": 47,
+        "fn": 0,
+        "tn": 724,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      {
+        "type": "self_resolving_burst",
+        "rows": 661,
+        "incident_rows": 0,
+        "flagged": 118,
+        "tp": 0,
+        "fp": 118,
+        "fn": 0,
+        "tn": 543,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      {
+        "type": "single_service_failure",
+        "rows": 1951,
+        "incident_rows": 1293,
+        "flagged": 1328,
+        "tp": 1283,
+        "fp": 45,
+        "fn": 10,
+        "tn": 613,
+        "precision": 0.9661,
+        "recall": 0.9923
+      },
+      {
+        "type": "slow_burn",
+        "rows": 1956,
+        "incident_rows": 1235,
+        "flagged": 1322,
+        "tp": 1229,
+        "fp": 93,
+        "fn": 6,
+        "tn": 628,
+        "precision": 0.9297,
+        "recall": 0.9951
+      }
+    ],
+    "rule_signal_pr_auc (err_60 as score)": 0.8437
+  },
+  "importance": [
+    {
+      "feature": "rate_vs_base",
+      "pr_auc_drop": 0.285
+    },
+    {
+      "feature": "secs_since_msg",
+      "pr_auc_drop": 0.042
+    },
+    {
+      "feature": "err_rate_30",
+      "pr_auc_drop": 0.0205
+    },
+    {
+      "feature": "msg_share_300",
+      "pr_auc_drop": 0.0083
+    },
+    {
+      "feature": "trace_err_services",
+      "pr_auc_drop": 0.0055
+    },
+    {
+      "feature": "err_30",
+      "pr_auc_drop": 0.0042
+    },
+    {
+      "feature": "crit_frac_60",
+      "pr_auc_drop": 0.0025
+    },
+    {
+      "feature": "err_300",
+      "pr_auc_drop": 0.0024
+    },
+    {
+      "feature": "msg_count_300",
+      "pr_auc_drop": 0.0022
+    },
+    {
+      "feature": "sys_err_share_60",
+      "pr_auc_drop": 0.002
+    },
+    {
+      "feature": "distinct_msgs_300",
+      "pr_auc_drop": 0.0008
+    },
+    {
+      "feature": "err_60",
+      "pr_auc_drop": 0.0008
+    }
+  ],
+  "examples": {
+    "false_positives": [
+      {
+        "scenarioType": "outage_cascade",
+        "service": "api-gateway",
+        "message": "Upstream delivery-service failed",
+        "score": 0.998,
+        "err_60": 88.0,
+        "err_300": 143.0,
+        "rate_vs_base": 2.93,
+        "trace_err_services": 3.0,
+        "msg_share_300": 0.427
+      },
+      {
+        "scenarioType": "single_service_failure",
+        "service": "auth-service",
+        "message": "JWT verification failed: invalid signature",
+        "score": 0.997,
+        "err_60": 98.0,
+        "err_300": 103.0,
+        "rate_vs_base": 4.812,
+        "trace_err_services": 1.0,
+        "msg_share_300": 0.476
+      },
+      {
+        "scenarioType": "incident_amid_noise",
+        "service": "order-service",
+        "message": "Order validation failed: invalid SKU",
+        "score": 0.997,
+        "err_60": 155.0,
+        "err_300": 323.0,
+        "rate_vs_base": 2.391,
+        "trace_err_services": 1.0,
+        "msg_share_300": 0.297
+      },
+      {
+        "scenarioType": "incident_amid_noise",
+        "service": "api-gateway",
+        "message": "Upstream delivery-service failed",
+        "score": 0.996,
+        "err_60": 87.0,
+        "err_300": 197.0,
+        "rate_vs_base": 2.091,
+        "trace_err_services": 2.0,
+        "msg_share_300": 0.406
+      },
+      {
+        "scenarioType": "single_service_failure",
+        "service": "payment-service",
+        "message": "Retry limit exceeded: transaction failed",
+        "score": 0.996,
+        "err_60": 192.0,
+        "err_300": 333.0,
+        "rate_vs_base": 2.885,
+        "trace_err_services": 1.0,
+        "msg_share_300": 0.498
+      }
+    ],
+    "false_negatives": [
+      {
+        "scenarioType": "outage_cascade",
+        "service": "order-service",
+        "message": "Upstream payment-service failed",
+        "score": 0.003,
+        "err_60": 4.0,
+        "err_300": 23.0,
+        "rate_vs_base": 0.807,
+        "trace_err_services": 2.0,
+        "msg_share_300": 0.522
+      },
+      {
+        "scenarioType": "outage_cascade",
+        "service": "payment-service",
+        "message": "Retry limit exceeded: transaction failed",
+        "score": 0.008,
+        "err_60": 4.0,
+        "err_300": 12.0,
+        "rate_vs_base": 1.21,
+        "trace_err_services": 1.0,
+        "msg_share_300": 0.5
+      },
+      {
+        "scenarioType": "outage_cascade",
+        "service": "api-gateway",
+        "message": "Upstream order-service failed",
+        "score": 0.008,
+        "err_60": 13.0,
+        "err_300": 61.0,
+        "rate_vs_base": 0.881,
+        "trace_err_services": 3.0,
+        "msg_share_300": 0.164
+      },
+      {
+        "scenarioType": "outage_cascade",
+        "service": "order-service",
+        "message": "Order validation failed: invalid SKU",
+        "score": 0.009,
+        "err_60": 9.0,
+        "err_300": 19.0,
+        "rate_vs_base": 1.577,
+        "trace_err_services": 1.0,
+        "msg_share_300": 0.474
+      },
+      {
+        "scenarioType": "outage_cascade",
+        "service": "api-gateway",
+        "message": "Upstream order-service failed",
+        "score": 0.009,
+        "err_60": 7.0,
+        "err_300": 52.0,
+        "rate_vs_base": 0.651,
+        "trace_err_services": 3.0,
+        "msg_share_300": 0.154
+      }
+    ]
+  },
+  "extras": {
+    "ablation": [
+      {
+        "without": "(none: all numeric features)",
+        "test_pr_auc": 0.9923,
+        "precision": 0.9166,
+        "recall": 0.991,
+        "f1": 0.9523
+      },
+      {
+        "without": "trace (trace_err_*)",
+        "test_pr_auc": 0.9895,
+        "precision": 0.9096,
+        "recall": 0.9911,
+        "f1": 0.9486
+      },
+      {
+        "without": "message mix (msg_*, distinct_msgs, secs_since_msg)",
+        "test_pr_auc": 0.9838,
+        "precision": 0.9176,
+        "recall": 0.9822,
+        "f1": 0.9488
+      },
+      {
+        "without": "own history (base_rate, rate_vs_base)",
+        "test_pr_auc": 0.9921,
+        "precision": 0.9172,
+        "recall": 0.9874,
+        "f1": 0.951
+      },
+      {
+        "without": "system-wide (sys_err_*)",
+        "test_pr_auc": 0.9934,
+        "precision": 0.9177,
+        "recall": 0.9911,
+        "f1": 0.953
+      },
+      {
+        "without": "rate of change (err_prev_60, rate_change_60)",
+        "test_pr_auc": 0.994,
+        "precision": 0.9183,
+        "recall": 0.9915,
+        "f1": 0.9535
+      },
+      {
+        "without": "(plus message-text features)",
+        "test_pr_auc": 0.9929,
+        "precision": 0.921,
+        "recall": 0.9914,
+        "f1": 0.9549
+      }
+    ],
+    "leave_one_type_out": [
+      {
+        "held_out_type": "outage_cascade",
+        "recall_when_unseen": 0.9731,
+        "recall_when_seen": 0.9875,
+        "precision_when_unseen": 0.982,
+        "precision_when_seen": 0.9782
+      },
+      {
+        "held_out_type": "single_service_failure",
+        "recall_when_unseen": 0.9884,
+        "recall_when_seen": 0.9915,
+        "precision_when_unseen": 0.9667,
+        "precision_when_seen": 0.951
+      },
+      {
+        "held_out_type": "slow_burn",
+        "recall_when_unseen": 0.9733,
+        "recall_when_seen": 0.996,
+        "precision_when_unseen": 0.9354,
+        "precision_when_seen": 0.9318
+      },
+      {
+        "held_out_type": "incident_amid_noise",
+        "recall_when_unseen": 0.9321,
+        "recall_when_seen": 0.992,
+        "precision_when_unseen": 0.9595,
+        "precision_when_seen": 0.9419
+      }
+    ],
+    "fresh_seed": {
+      "seed": 2,
+      "rows": 77638,
+      "model": {
+        "precision": 0.8894,
+        "recall": 0.9893,
+        "f1": 0.9367,
+        "tp": 29076,
+        "fp": 3617,
+        "fn": 314,
+        "tn": 44631
+      },
+      "pr_auc": 0.9896,
+      "current_rule": {
+        "precision": 0.4546,
+        "recall": 0.9908,
+        "f1": 0.6232,
+        "tp": 29119,
+        "fp": 34937,
+        "fn": 271,
+        "tn": 13311
+      }
+    }
+  }
+}

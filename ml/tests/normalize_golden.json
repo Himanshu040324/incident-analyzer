@@ -1,0 +1,42 @@
+[
+ [
+  "Failed to create order: DB write timeout",
+  "failed to create order: db write timeout"
+ ],
+ [
+  "timeout after 3021ms on 10.0.0.12:8080",
+  "timeout after <n>ms on <ip>"
+ ],
+ [
+  "Retry attempt 2/3",
+  "retry attempt <n>/<n>"
+ ],
+ [
+  "Request 3f2504e0-4f89-11d3-9a0c-0305e82c3301 failed",
+  "request <uuid> failed"
+ ],
+ [
+  "token deadbeef1234 expired",
+  "token <id> expired"
+ ],
+ [
+  "  Upstream   payment-service failed ",
+  "upstream payment-service failed"
+ ],
+ [
+  "Delivery slot allocation failed",
+  "delivery slot allocation failed"
+ ],
+ [
+  "abcdef12 no digit-free hex? deadbeef",
+  "<id> no digit-free hex? deadbeef"
+ ],
+ [
+  null,
+  ""
+ ],
+ [
+  "Order #12345 took 3.5s",
+  "order #<n> took <n>s"
+ ]
+]

@@ -179,6 +179,8 @@ A model trained on simulator data will look great and may not generalize, and th
 2. Add **more scenario variety** so the model has to learn something real: slow-burn degradations, bursts that stop on their own, single-service failures, cascading failures, noisy-but-harmless services (high error rate that is normal for them), and deploy-time error spikes.
 3. Generate a dataset (≥ 50k rows) split **by scenario, not by row**, into train, validation and test, to avoid leakage (neighboring logs from the same scenario are near-duplicates).
 
+> **Status (7b/7c):** Done offline (Chunk 11). `ml/` has causal streaming features (23 numeric, tests prove no future leakage, golden test shares the Node message normaliser), the current-rule and tuned-rule baselines, 14 candidate models selected on validation, and a held-out evaluation: model precision 0.917 / recall 0.992 vs current rule 0.514 / 0.993 vs tuned rule 0.907 / 0.642; PR-AUC 0.993. Ablations, unseen-scenario-type and fresh-seed checks in `docs/ml-evaluation.md`. Model saved as `ml/models/model-v1.{joblib,json}`. Not done: serving, integration, shadow mode (Chunk 12); page-level metrics.
+
 **Step 7b: features and baseline**
 1. Features computed over a sliding window per service (these must be computable at inference time, from Redis state):
    - error count, error rate, WARN-to-ERROR ratio over 30 s, 60 s, 5 min
@@ -277,6 +279,12 @@ Things found along the way that are **not done yet**. Tick them off when fixed.
 | 8 | [ ] Detector window uses processing time and groups by service, not error type | A slow consumer shifts windows; unrelated errors in one service add up | Revisit with the ML classifier (chunks 10–12) |
 | 9 | [ ] Replace hand-written validation, headers and limiter with `zod`, `helmet`, `express-rate-limit` (optional) | Cosmetic; current code is tested | Chunk 14, optional |
 | 10 | [ ] Re-measure root-cause accuracy on live (Kafka/ES) runs, not just the offline harness | The 88.5% figure is simulator-only | Chunk 14 (benchmarks) |
+| 11 | [~] (per-type results reported in docs/ml-evaluation.md; label noise remains) Early slow-burn rows are labeled `incident` but look like background noise | Label noise at the edges of slow-burn scenarios caps achievable accuracy; report per-type results | Chunk 11 (evaluation) |
+| 12 | [x] (ablation: text features add nothing, shortcut not learned) `deploy_spike` messages (half of them) never occur in incident scenarios | A text feature can learn "deploy wording = noise" as a shortcut; report results with and without message features | Chunk 11 |
+| 13 | [x] (decided: predict per error row from causal features; windows are inputs only) Rows vs windows: labels are per row, features are windows | A window holding both kinds of rows needs a documented labeling rule | Chunk 11 (first step) |
+| 14 | [~] (fresh seed evaluated; splits still small, still synthetic) Held-out splits are small (5 scenarios per type each); dataset never compared with live simulator traffic | Per-type numbers are noisy; synthetic-only evidence | Chunk 11 (generate more seeds), Chunk 14 |
+| 15 | [ ] Dev database still holds the old heuristic links (item 1) and awaits the owner's OK to clear | See item 1 | Owner decision |
+
 
 ## 5. Expected score impact
 
