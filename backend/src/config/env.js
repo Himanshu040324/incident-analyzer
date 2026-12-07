@@ -38,6 +38,7 @@ const config = Object.freeze({
       .map((b) => b.trim())
       .filter(Boolean),
     topic: str("KAFKA_TOPIC", "logs.raw"),
+    dlqTopic: str("KAFKA_DLQ_TOPIC", "logs.dlq"),
     partitions: num("KAFKA_PARTITIONS", 3),
     indexerGroupId: str("KAFKA_INDEXER_GROUP", "es-indexer-group"),
     detectorGroupId: str("KAFKA_DETECTOR_GROUP", "anomaly-detector-group"),
@@ -56,6 +57,13 @@ const config = Object.freeze({
   redis: {
     host: str("REDIS_HOST", "localhost"),
     port: num("REDIS_PORT", 6379),
+  },
+
+  indexer: {
+    bulkSize: num("INDEXER_BULK_SIZE", 500), // max logs per Elasticsearch bulk request
+    maxWaitMs: num("INDEXER_MAX_WAIT_MS", 1000), // max time Kafka holds a fetch open to fill a batch
+    maxRetries: num("INDEXER_MAX_RETRIES", 5),
+    retryBaseMs: num("INDEXER_RETRY_BASE_MS", 200),
   },
 
   detector: {

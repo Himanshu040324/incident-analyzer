@@ -93,7 +93,7 @@ an **ML classifier that decides whether an incoming log is a real incident-worth
 
 **Fixes:** per-message ES indexing, no retries or DLQ, one malformed message crashes the detector, everything in one process, in-memory state lost on restart, no graceful shutdown.
 
-> **Status:** Step 4a done (three processes, Redis pub/sub relay, batched live logs). Next: 4b.
+> **Status:** Step 4a done (three processes, Redis pub/sub relay, batched live logs). Step 4b done (bulk, idempotent ids, DLQ, retry/backoff, offset-safe graceful stop; 134 tests) and **verified live** on 2026-12-07: DLQ routing of 4 poison-message types, a ~70 s Elasticsearch outage with 653/653 offsets present afterwards, and backlog drain after restart. Not verified: multi-partition / multi-instance consumption and SIGTERM shutdown. Next: 4c.
 
 **Step 4a: separate entry points**
 1. Split into `apps/api.js`, `apps/indexer.js`, `apps/detector.js`. `server.js` no longer starts consumers.

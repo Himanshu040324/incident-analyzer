@@ -11,7 +11,7 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 | Capability | Implemented | Where |
 |---|---|---|
 | Log ingestion via Kafka (3-partition topic, keyed by service) | Yes | `simulator/`, `backend/src/config/ensureTopics.js` |
-| Index logs into Elasticsearch | Yes | `backend/src/indexer.js` |
+| Index logs into Elasticsearch: bulk, idempotent (`_id` = topic-partition-offset), retried with backoff, poison messages to a dead-letter topic | Yes | `backend/src/indexer.js`, `indexerCore.js` |
 | Search/filter logs (service, level, text, time range) | Yes | `GET /api/logs`, `SearchFilters.jsx` |
 | Live log feed over Socket.IO | Yes | `LogFeed.jsx` |
 | Burst detection: more than N ERROR/CRITICAL logs per service in a sliding window | Yes | `backend/src/anomalyDetector.js` |
@@ -30,7 +30,7 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
                  │
    ┌─────────────┴──────────────┐
    │ process: indexer           │ process: detector
-   │  Kafka ─► Elasticsearch    │  Kafka ─► sliding window (per service)
+   │  Kafka ─► ES bulk (+DLQ)   │  Kafka ─► sliding window (per service)
    │  publishes "new-log"       │   ─► alert processor ── Redis (atomic dedup, counters)
    │                            │   ─► MongoDB incidents ─► causal linker ─► incident_links
    │                            │   ─► Slack (optional); publishes "new-incident"
@@ -58,7 +58,9 @@ incident-analyzer/
 │   ├── .env.example            # all configuration, documented
 │   └── src/
 │       ├── apps/               # process entry points: api.js, indexer.js, detector.js
-│       ├── indexer.js          # Kafka -> Elasticsearch
+│       ├── indexer.js          # Kafka -> Elasticsearch (wiring)
+│       ├── indexerCore.js      # parse/validate, bulk, retry, DLQ, offset handling (tested)
+│       ├── retry.js            # exponential backoff with jitter
 │       ├── events.js           # Redis pub/sub event bus (publisher + API-side relay with log batching)
 │       ├── lifecycle.js        # fail-fast startup + graceful SIGINT/SIGTERM shutdown
 │       ├── anomalyDetector.js  # Kafka consumer that feeds the detector
@@ -123,6 +125,18 @@ cd frontend && npm run lint && npm run build
 
 GitHub Actions runs the same commands on every push to `master` and on every pull request. Coverage today: the window counter, fingerprinting/normalization, the alert-to-incident pipeline (including a concurrent-duplicate race test), the incident state machine, the notifier, and the incident HTTP routes (via supertest, with in-memory fakes for Mongo/Redis). There are no integration tests against real infrastructure yet.
 
+## Ingestion guarantees
+
+The indexer (`backend/src/indexerCore.js`) is **at-least-once and idempotent**:
+
+- Logs are written with Elasticsearch `bulk` (up to `INDEXER_BULK_SIZE` per request). Kafka offsets are resolved only after a chunk is fully handled, so a crash or shutdown replays at most the unfinished chunk.
+- Each document's `_id` is `topic-partition-offset`, so a replayed message overwrites its earlier copy instead of creating a duplicate.
+- Transient failures (Elasticsearch unreachable, per-document `429`/`5xx`) are retried with exponential backoff and jitter; only the failing documents are resent. If retries run out the batch fails and Kafka redelivers it.
+- **Poison messages never block a partition.** Unparseable JSON, empty values, logs missing `service`/`level`/`message`/`timestamp`, and documents Elasticsearch permanently rejects (4xx) are sent to the dead-letter topic `logs.dlq` with the error, source topic/partition/offset, and the raw payload. If the DLQ itself is unavailable, the chunk fails and is retried rather than dropping the message.
+- On `SIGINT`/`SIGTERM` the consumer finishes the in-flight chunk, commits its offset, then disconnects.
+
+Nothing consumes or replays `logs.dlq` yet; inspect it with any Kafka consumer (for example `kafka-console-consumer --topic logs.dlq`).
+
 ## Configuration
 
 All backend settings are read once in [`backend/src/config/env.js`](backend/src/config/env.js), validated at startup (a malformed value fails fast), and documented in [`backend/.env.example`](backend/.env.example): Kafka brokers/topic/groups, Elasticsearch URL/index, Mongo URI/DB, Redis host/port, API port, CORS origin, detector window/threshold/dedup TTL, log level, and the optional Slack webhook. The simulator honours `KAFKA_BROKERS` and `KAFKA_TOPIC`; the frontend honours `VITE_API_URL`.
@@ -151,7 +165,10 @@ Stated plainly, because they matter more than the feature list:
 - **The detector is a fixed threshold** (default: more than 5 errors per service per 60 s) with in-memory state; it resets on restart.
 - **The detector still groups by service, not by error type:** it counts all of a service's ERROR/CRITICAL logs in the window, and the incident is labelled with whichever message crossed the threshold. Fixing this properly belongs with the ML classifier work.
 - **A recurrence that arrives while the first alert is still being saved** is only counted in the Redis suppressed counter, not on the incident.
-- **Ingestion is not yet robust:** logs are indexed one at a time with no batching, retry or dead-letter handling, and the detector's window lives in process memory (resets on restart). The processes are now separate, but scaling them out has not been exercised.
+- **The detector is not yet robust:** its window lives in process memory (resets on restart), it does not guard against malformed messages, and it has no retry/DLQ. (The indexer does; see [Ingestion guarantees](#ingestion-guarantees).) Scaling the processes out has not been exercised.
+- **Verified live, with gaps.** The pipeline has been run against real Kafka/Elasticsearch/Redis/Mongo (live feed, DLQ routing, an Elasticsearch outage with zero lost offsets, backlog drain after a restart). Not yet verified: more than one partition or consumer instance (the local `logs.raw` topic only had 1 partition), and graceful SIGINT/SIGTERM shutdown (Windows cannot deliver those signals to Node).
+- **Partition count is not enforced:** `ensureTopics` creates `logs.raw` with 3 partitions but cannot change an existing topic; it logs a warning if the partition count is lower than configured.
+- **No DLQ tooling:** dead-lettered logs are kept but there is no UI or replay command.
 - **Live events can be lost:** Redis pub/sub does not buffer, so dashboards miss events while the API is down or reconnecting.
 - **No authentication, no pagination, no input validation** on the API; CORS is limited to one configured origin.
 - **Thin test coverage outside the alert path:** the log routes, analytics routes, graph BFS, indexer and causal linker have no tests, and nothing is tested against real Kafka/ES/Mongo/Redis.
