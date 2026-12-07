@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/*.log
+.git
+ml/.venv
+ml/data
+ml/data_seed*
+ml/.pytest_cache
+**/__pycache__

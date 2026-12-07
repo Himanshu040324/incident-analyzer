@@ -89,9 +89,19 @@ incident-analyzer/
 ├── .github/workflows/ci.yml    # lint + test + build on every push/PR
 ├── frontend/                   # React dashboard (src/components/*)
 ├── simulator/                  # Kafka log producer with trace-correlated flows + chaos mode
-├── docker-compose.yml          # infrastructure only
+├── docker-compose.yml          # infrastructure + api, indexer, detector, ML service, dashboard
 └── IMPROVEMENT_PLAN.md         # roadmap
 ```
+
+## Running with Docker (everything in containers)
+
+```bash
+docker compose up --build          # dashboard http://localhost:8080, API http://localhost:4000
+cd simulator && npm install && node index.js    # traffic from the host (Kafka is on localhost:9092)
+docker compose up -d --scale indexer=3          # three indexer instances share the 3 partitions
+```
+
+Containers wait for their dependencies' health checks. `API_KEY` (default `dev-key-change-me`) and `DETECTOR_MODE` (default `rule`) can be set in the shell or a `.env` file next to the compose file. Details and what was verified: [docs/docker.md](docs/docker.md). The "Running locally" steps below start only the infrastructure in Docker and run the code on your machine.
 
 ## Running locally
 
@@ -107,8 +117,8 @@ cd simulator && npm install && cd ..
 cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env
 
-# 3. Start infrastructure
-docker compose up -d
+# 3. Start infrastructure only
+docker compose up -d zookeeper kafka elasticsearch redis mongodb
 
 # 4. Start the backend: three processes (api, indexer, detector) in one terminal
 cd backend && npm run dev

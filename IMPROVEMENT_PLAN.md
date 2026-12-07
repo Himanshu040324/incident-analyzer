@@ -216,6 +216,8 @@ A model trained on simulator data will look great and may not generalize, and th
 
 ### Phase 8 — Dockerize and benchmark  *(medium; 1–2 chunks)*
 
+> **Status (8a):** Done and verified live (Chunk 13). Dockerfiles for backend (api/indexer/detector), ML service and frontend (nginx); compose with health checks and `service_healthy` ordering; 3 indexers share 3 partitions; SIGTERM shutdown exits 0. Details and limits: [docs/docker.md](docs/docker.md).
+
 **Step 8a: containers**
 1. Dockerfile for api, indexer, detector, ML service, and the frontend (nginx).
 2. Extend `docker-compose.yml` with all app services plus healthchecks and `depends_on` conditions. One command: `docker compose up`.
@@ -273,10 +275,10 @@ Things found along the way that are **not done yet**. Tick them off when fixed.
 |---|------|----------------|------------|
 | 1 | [ ] Clear old heuristic links (`incident_links`, old `incidents`) from the dev Mongo database | Old links merge unrelated incidents, so root-cause graphs look wrong and confidence is low. Needs the owner's OK before deleting | Start of chunk 10 |
 | 2 | [x] Auto-close idle incidents (done in chunk 10: `idleCloser.js`, 15 min idle, resolvedAt = last seen) | Incidents never close and absorb later bursts of the same error as "recurrences", however old. Dataset lifecycles need to be sensible | Chunk 10 |
-| 3 | [ ] Raise `logs.raw` to 3 partitions and test several consumers per group | Multi-partition and multi-instance behaviour is untested; the topic currently has 1 partition | Chunk 13 (Docker) |
-| 4 | [ ] Verify graceful shutdown on SIGINT/SIGTERM | Cannot be checked on Windows; needs Linux containers | Chunk 13 |
+| 3 | [x] (done in chunk 13: 3 partitions, 3 indexers verified owning one each; detector with several instances still untested) Raise `logs.raw` to 3 partitions and test several consumers per group | Multi-partition and multi-instance behaviour is untested; the topic currently has 1 partition | Chunk 13 (Docker) |
+| 4 | [x] (chunk 13: SIGTERM -> clean exit 0 in api/indexer/detector containers) Verify graceful shutdown on SIGINT/SIGTERM | Cannot be checked on Windows; needs Linux containers | Chunk 13 |
 | 5 | [ ] Acknowledge/resolve buttons in the dashboard (with a way to supply the API key) | Only the API can ack/resolve today, so incidents stay open | Chunk 14 |
-| 6 | [ ] Delete or migrate the legacy `logs` Elasticsearch index (3,367 docs) | No longer searched and never expires | Chunk 13 |
+| 6 | [x] (gone when the compose recreate reset Elasticsearch; no migration) Delete or migrate the legacy `logs` Elasticsearch index (3,367 docs) | No longer searched and never expires | Chunk 13 |
 | 7 | [ ] Make the rate limiter shared (Redis) | Per-process memory: each API instance has its own budget | When running several API instances (Chunk 13+) |
 | 8 | [ ] Detector window uses processing time and groups by service, not error type | A slow consumer shifts windows; unrelated errors in one service add up | Revisit with the ML classifier (chunks 10–12) |
 | 9 | [ ] Replace hand-written validation, headers and limiter with `zod`, `helmet`, `express-rate-limit` (optional) | Cosmetic; current code is tested | Chunk 14, optional |
@@ -290,6 +292,11 @@ Things found along the way that are **not done yet**. Tick them off when fixed.
 | 17 | [ ] Training scenarios run at a lower request rate than the live simulator; model has not seen ~400 errors/min and relies on "rate vs own history", which needs a warm history | Distribution shift between dataset generator and live traffic (extends item 14) | Deferred with item 16 |
 | 18 | [ ] ML service state is in-memory, single instance; restart means cold features | Detection is worst right after a restart; no replicas possible. Options: persist/rebuild state from Kafka on start, or move features to Redis | Chunk 13+ |
 | 19 | [ ] Feedback (`feedback.verdict`) is stored but nothing retrains from it; the dashboard key is bundled in the page | Collecting labels is only useful once a retrain script reads them; real auth needed beyond a demo | Chunk 14 / later |
+| 20 | [ ] Docker stack never built from a clean machine/cache; CI docker job unrun until pushed | "One command works" is only claimed for this machine | Chunk 14 / first push |
+| 21 | [ ] Several detector instances at once untested (window state is shared in Redis, but ordering across partitions is not verified) | Scaling the detector may change what the rule sees | Chunk 14 benchmark |
+| 22 | [ ] Compose publishes infrastructure ports with no authentication, no resource limits, no TLS | Fine for a laptop, not for production | Documented limit |
+| 23 | [ ] Docker recreate wiped old dev ES/Kafka data (no volumes for them); `logs.raw` partitions had to be raised by hand in an old volume | Surprising data loss in dev; add named volumes if retention matters | Optional |
+| 24 | [ ] Port 8000 is occupied on the dev machine by an unknown process; ML service uses 8100, Zookeeper `ruok` needed whitelisting | Environment quirks to know when debugging | Documented |
 
 
 ## 5. Expected score impact
