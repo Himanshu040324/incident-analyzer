@@ -1,11 +1,14 @@
-const express = require('express');
-const logger = require("../logger");
-const { esClient, SEARCH_INDEX } = require('../config/elasticsearch');
+const express = require("express");
+const { esClient, SEARCH_INDEX } = require("../config/elasticsearch");
+const { parseLogQuery } = require("../http/validate");
+
 const router = express.Router();
 
-// GET /api/logs?service=payment-service&level=ERROR&from=...&to=...&q=timeout
-router.get('/logs', async (req, res) => {
-  const { service, level, from, to, q, size = 50 } = req.query;
+// GET /api/logs?service=payment-service&level=ERROR&from=...&to=...&q=timeout&size=50&page=1
+//   size 1..200 (default 50), page >= 1; page * size may not exceed 10 000.
+//   400 on any invalid parameter. Errors are handled by the central error handler.
+router.get("/logs", async (req, res) => {
+  const { page, size, offset, service, level, q, from, to } = parseLogQuery(req.query);
 
   const must = [];
   const filter = [];
@@ -24,26 +27,22 @@ router.get('/logs', async (req, res) => {
   }
   if (q) must.push({ match: { message: q } });
 
-  try {
-    const result = await esClient.search({
-      index: SEARCH_INDEX,
-      ignore_unavailable: true,
-      allow_no_indices: true,
-      size: Number(size),
-      sort: [{ timestamp: 'desc' }],
-      query: {
-        bool: { must, filter },
-      },
-    });
+  const result = await esClient.search({
+    index: SEARCH_INDEX,
+    ignore_unavailable: true,
+    allow_no_indices: true,
+    from: offset,
+    size,
+    sort: [{ timestamp: "desc" }],
+    query: { bool: { must, filter } },
+  });
 
-    res.json({
-      total: result.hits.total.value,
-      logs: result.hits.hits.map(hit => hit._source),
-    });
-  } catch (err) {
-    logger.error({ err }, "Request failed");
-    res.status(500).json({ error: 'Search failed' });
-  }
+  res.json({
+    total: result.hits.total.value,
+    page,
+    size,
+    logs: result.hits.hits.map((hit) => hit._source),
+  });
 });
 
 module.exports = router;

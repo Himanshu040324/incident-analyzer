@@ -5,85 +5,64 @@ const { getDb } = require("../config/mongo");
 const { validateObjectId } = require("../middleware/validateObjectId");
 const { transitionIncident } = require("../incidentLifecycle");
 const redisClient = require("../config/redis");
+const config = require("../config/env");
+const topology = require("../config/topology");
+const { buildIncidentGraph } = require("../rootCause");
+const { parseIncidentQuery } = require("../http/validate");
+const { requireApiKey } = require("../middleware/apiKey");
+const { createTtlCache } = require("../http/ttlCache");
+const { sumSuppressed } = require("../suppressedCounter");
 
 const { esClient, SEARCH_INDEX } = require("../config/elasticsearch");
 
 const router = express.Router();
 
-// GET /api/incidents — active incidents panel
+// GET /api/incidents?status=open|acknowledged|resolved|all&limit=50&page=1
+//   Body: array of incidents, newest first. Paging info is in the headers
+//   X-Total-Count, X-Page and X-Limit (so existing clients keep getting a plain array).
 router.get("/incidents", async (req, res) => {
-  try {
-    const db = getDb();
+  const { page, limit, offset, status } = parseIncidentQuery(req.query);
+  const collection = getDb().collection("incidents");
+  const filter = status === "all" ? {} : { status };
 
-    const incidents = await db
-      .collection("incidents")
-      .find({ status: "open" })
-      .sort({ createdAt: -1 })
-      .toArray();
+  const [incidents, total] = await Promise.all([
+    collection.find(filter).sort({ createdAt: -1 }).skip(offset).limit(limit).toArray(),
+    collection.countDocuments(filter),
+  ]);
 
-    res.json(incidents);
-  } catch (err) {
-    logger.error({ err }, "Request failed");
-    res.status(500).json({ error: "Internal Server Error" });
-  }
+  res.set({ "X-Total-Count": String(total), "X-Page": String(page), "X-Limit": String(limit) });
+  res.json(incidents);
 });
 
 // GET /api/incidents/:id — detail drawer
 router.get("/incidents/:id", validateObjectId(), async (req, res) => {
-  try {
-    const db = getDb();
-
-    const incident = await db.collection("incidents").findOne({
-      _id: req.objectId,
-    });
-
-    if (!incident) {
-      return res.status(404).json({ error: "Not found", code: "not_found" });
-    }
-
-    const suppressedCount = await redisClient.get(
-      `suppressed:${incident.fingerprint}`,
-    );
-
-    res.json({
-      ...incident,
-      suppressedCount: Number(suppressedCount || 0),
-    });
-  } catch (err) {
-    logger.error({ err }, "Request failed");
-    res.status(500).json({ error: "Internal Server Error" });
+  const incident = await getDb().collection("incidents").findOne({ _id: req.objectId });
+  if (!incident) {
+    return res.status(404).json({ error: "Not found", code: "not_found" });
   }
+
+  const suppressedCount = await redisClient.get(`suppressed:${incident.fingerprint}`);
+  res.json({ ...incident, suppressedCount: Number(suppressedCount || 0) });
 });
 
-// PATCH /api/incidents/:id   body: { "action": "acknowledge" | "resolve" }
-//   400 invalid id / action, 404 unknown incident, 409 not allowed from current status
-router.patch("/incidents/:id", validateObjectId(), async (req, res) => {
-  try {
-    const result = await transitionIncident(
-      getDb().collection("incidents"),
-      req.objectId,
-      req.body?.action,
-    );
+// PATCH /api/incidents/:id   body: { "action": "acknowledge" | "resolve" }   header: x-api-key
+//   401 missing/invalid key, 400 invalid id / action, 404 unknown incident,
+//   409 not allowed from current status
+router.patch("/incidents/:id", requireApiKey(config.api.apiKey), validateObjectId(), async (req, res) => {
+  const result = await transitionIncident(getDb().collection("incidents"), req.objectId, req.body?.action);
 
-    if (result.ok) return res.json(result.incident);
+  if (result.ok) return res.json(result.incident);
 
-    switch (result.code) {
-      case "invalid_action":
-        return res.status(400).json({
-          error: 'action must be "acknowledge" or "resolve"',
-          code: "invalid_action",
-        });
-      case "not_found":
-        return res.status(404).json({ error: "Not found", code: "not_found" });
-      default:
-        return res.status(409).json({
-          error: `Cannot ${req.body.action} from status "${result.status}"`,
-          code: "conflict",
-        });
-    }
-  } catch (err) {
-    logger.error({ err }, "Request failed");
-    res.status(500).json({ error: "Internal Server Error" });
+  switch (result.code) {
+    case "invalid_action":
+      return res.status(400).json({ error: 'action must be "acknowledge" or "resolve"', code: "invalid_action" });
+    case "not_found":
+      return res.status(404).json({ error: "Not found", code: "not_found" });
+    default:
+      return res.status(409).json({
+        error: `Cannot ${req.body.action} from status "${result.status}"`,
+        code: "conflict",
+      });
   }
 });
 
@@ -144,7 +123,7 @@ router.get("/analytics/mttr-trend", async (req, res) => {
     res.json(trend);
   } catch (err) {
     logger.error({ err }, "MTTR Trend Error:");
-    res.status(500).json({ error: "Internal Server Error" });
+    throw err; // central error handler answers 500 { error, code }
   }
 });
 
@@ -184,12 +163,13 @@ router.get("/analytics/leaderboard", async (req, res) => {
     res.json(leaderboard);
   } catch (err) {
     logger.error({ err }, "Leaderboard Error:");
-    res.status(500).json({ error: "Internal Server Error" });
+    throw err;
   }
 });
 
 // GET /api/analytics/summary
-router.get("/analytics/summary", async (req, res) => {
+// Recomputed at most every SUMMARY_CACHE_MS; concurrent requests share one computation.
+async function computeSummary() {
   try {
     const db = getDb();
 
@@ -231,30 +211,9 @@ router.get("/analytics/summary", async (req, res) => {
       ])
       .toArray();
 
-    // Total suppressed alerts from Redis
-    let cursor = "0";
-    let totalSuppressed = 0;
-
-    do {
-      const [nextCursor, keys] = await redisClient.scan(
-        cursor,
-        "MATCH",
-        "suppressed:*",
-        "COUNT",
-        100,
-      );
-
-      cursor = nextCursor;
-
-      if (keys.length > 0) {
-        const values = await redisClient.mget(keys);
-
-        totalSuppressed += values.reduce(
-          (sum, value) => sum + Number(value || 0),
-          0,
-        );
-      }
-    } while (cursor !== "0");
+    // Alerts suppressed as duplicates in the last 24 h: a handful of hourly counters
+    // (maintained by the alert processor), not a scan over every key.
+    const totalSuppressed = await sumSuppressed(redisClient);
 
     // Elasticsearch: unique services monitored
     const esAgg = await esClient.search({
@@ -273,129 +232,56 @@ router.get("/analytics/summary", async (req, res) => {
     const servicesMonitored =
       esAgg.aggregations?.services?.buckets?.length || 0;
 
-    res.json({
+    return {
       totalToday,
       avgMttr: Math.round(mttrAgg[0]?.avgMttr || 0),
       totalSuppressed,
       servicesMonitored,
-    });
+    };
   } catch (err) {
     logger.error({ err }, "Summary Error:");
-    res.status(500).json({
-      error: "Internal Server Error",
-    });
+    throw err;
   }
+}
+
+const summary = createTtlCache(computeSummary, { ttlMs: config.api.summaryCacheMs });
+
+router.get("/analytics/summary", async (req, res) => {
+  res.json(await summary());
 });
 
 // GET /api/incidents/:id/graph
+//   nodes, edges (one per cause -> effect pair), rootId, ranked rootCandidates
 router.get("/incidents/:id/graph", validateObjectId(), async (req, res) => {
   try {
     const db = getDb();
     const startId = req.objectId;
 
-    // Verify incident exists
-    const startIncident = await db.collection("incidents").findOne({
-      _id: startId,
-    });
-
+    const startIncident = await db.collection("incidents").findOne({ _id: startId });
     if (!startIncident) {
-      return res.status(404).json({
-        error: "Incident not found",
-        code: "not_found",
-      });
+      return res.status(404).json({ error: "Incident not found", code: "not_found" });
     }
 
-    const visited = new Set([String(startId)]);
-    const queue = [startId];
-
-    const edges = [];
-    const edgeSet = new Set();
-
-    // Breadth-First Search (BFS)
-    while (queue.length) {
-      const currentId = queue.shift();
-
-      const links = await db
-        .collection("incident_links")
-        .find({
-          $or: [
-            { sourceIncidentId: currentId },
-            { targetIncidentId: currentId },
-          ],
-        })
-        .toArray();
-
-      for (const link of links) {
-        const edgeKey = `${link.sourceIncidentId}-${link.targetIncidentId}`;
-
-        if (!edgeSet.has(edgeKey)) {
-          edgeSet.add(edgeKey);
-          edges.push(link);
-        }
-
-        for (const neighborId of [
-          link.sourceIncidentId,
-          link.targetIncidentId,
-        ]) {
-          const id = String(neighborId);
-
-          if (!visited.has(id)) {
-            visited.add(id);
-            queue.push(neighborId);
-          }
-        }
-      }
-    }
-
-    const nodes = await db
-      .collection("incidents")
-      .find({
-        _id: {
-          $in: [...visited].map((id) => new ObjectId(id)),
-        },
-      })
-      .toArray();
-
-    // Sort chronologically
-    nodes.sort(
-      (a, b) => new Date(a.firstSeenAt) - new Date(b.firstSeenAt)
-    );
-
-    // Root cause = node with no incoming edge
-    const incoming = new Set(
-      edges.map((e) => String(e.targetIncidentId))
-    );
-
-    const rootNode =
-      nodes.find((n) => !incoming.has(String(n._id))) ||
-      startIncident;
-
-    res.json({
-      nodes: nodes.map((n) => ({
-        id: String(n._id),
-        service: n.service,
-        errorType: n.errorType,
-        severity: n.severity,
-        status: n.status,
-        count: n.count,
-        firstSeenAt: n.firstSeenAt,
-      })),
-
-      edges: edges.map((e) => ({
-        source: String(e.sourceIncidentId),
-        target: String(e.targetIncidentId),
-        traceId: e.traceId,
-        delayMs: e.delayMs,
-      })),
-
-      rootId: String(rootNode._id),
+    const graph = await buildIncidentGraph({
+      startId,
+      topology,
+      maxNodes: config.causal.graphMaxNodes,
+      loadLinks: (id) =>
+        db
+          .collection("incident_links")
+          .find({ $or: [{ sourceIncidentId: id }, { targetIncidentId: id }] })
+          .toArray(),
+      loadIncidents: (ids) =>
+        db
+          .collection("incidents")
+          .find({ _id: { $in: ids.map((id) => new ObjectId(id)) } })
+          .toArray(),
     });
+
+    res.json(graph);
   } catch (err) {
     logger.error({ err }, "Graph API Error:");
-
-    res.status(500).json({
-      error: "Failed to build incident graph",
-    });
+    throw err;
   }
 });
 

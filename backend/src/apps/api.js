@@ -5,10 +5,38 @@ const { Server } = require("socket.io");
 const config = require("../config/env");
 const logger = require("../logger");
 const redisClient = require("../config/redis");
-const { connectMongo, closeMongo } = require("../config/mongo");
+const { Kafka, logLevel } = require("kafkajs");
+const { connectMongo, closeMongo, getDb } = require("../config/mongo");
+const { esClient } = require("../config/elasticsearch");
 const { createApp } = require("../app");
 const { createEventRelay } = require("../events");
 const { runService } = require("../lifecycle");
+
+// What /readyz probes. The API itself only needs Mongo, Redis and Elasticsearch; Kafka is
+// included because without it nothing new is being ingested.
+function dependencyChecks() {
+  const kafka = new Kafka({ brokers: config.kafka.brokers, clientId: "incident-analyzer-readyz", logLevel: logLevel.NOTHING });
+  return {
+    mongo: async () => {
+      await getDb().command({ ping: 1 });
+    },
+    redis: async () => {
+      await redisClient.ping();
+    },
+    elasticsearch: async () => {
+      await esClient.ping();
+    },
+    kafka: async () => {
+      const admin = kafka.admin();
+      await admin.connect();
+      try {
+        await admin.listTopics();
+      } finally {
+        await admin.disconnect().catch(() => {});
+      }
+    },
+  };
+}
 
 let httpServer;
 let io;
@@ -19,7 +47,7 @@ runService("api", {
   start: async () => {
     await connectMongo();
 
-    httpServer = http.createServer(createApp());
+    httpServer = http.createServer(createApp({ checks: dependencyChecks() }));
     io = new Server(httpServer, { cors: { origin: config.api.corsOrigin } });
 
     io.on("connection", (socket) => {

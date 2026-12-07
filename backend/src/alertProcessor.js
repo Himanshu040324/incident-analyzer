@@ -1,5 +1,6 @@
 const { buildFingerprint } = require("./fingerprint");
 const { recordRecurrence } = require("./incidentLifecycle");
+const { recordSuppressed } = require("./suppressedCounter");
 
 // Alert -> incident pipeline with all I/O injected (see alertEngine.js for wiring).
 //
@@ -13,6 +14,7 @@ function createAlertProcessor({ redis, getCollection, notify, logger, dedupTtlSe
     const key = `suppressed:${fingerprint}`;
     await redis.incr(key);
     await redis.expire(key, 3600); // keep 1h for the dashboard
+    await recordSuppressed(redis); // hourly total behind /api/analytics/summary
   }
 
   async function createIncident(collection, alert, fingerprint) {

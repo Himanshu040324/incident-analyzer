@@ -4,10 +4,24 @@ import "reactflow/dist/style.css";
 import axios from "axios";
 import { API_URL } from "../config";
 
+const pct = (v) => `${Math.round(v * 100)}%`;
+
+function candidateLabel(node, candidates = []) {
+  const c = candidates.find((x) => x.incidentId === node.id);
+  return c
+    ? `${node.service}
+${node.errorType}
+root cause? ${pct(c.confidence)}`
+    : `${node.service}
+${node.errorType}`;
+}
+
 export default function RootCauseGraph({ incidentId }) {
   const [graph, setGraph] = useState({
     nodes: [],
     edges: [],
+    candidates: [],
+    truncated: false,
   });
 
   const [loading, setLoading] = useState(true);
@@ -32,7 +46,7 @@ export default function RootCauseGraph({ incidentId }) {
         const nodes = data.nodes.map((node, index) => ({
           id: node.id,
           data: {
-            label: `${node.service}\n${node.errorType}`,
+            label: candidateLabel(node, data.rootCandidates),
           },
           position: {
             x: (index % 3) * 220,
@@ -60,11 +74,11 @@ export default function RootCauseGraph({ incidentId }) {
           id: `edge-${index}`,
           source: edge.source,
           target: edge.target,
-          label: `${(edge.delayMs / 1000).toFixed(1)} s`,
+          label: `${(edge.delayMs / 1000).toFixed(1)} s${edge.traces > 1 ? ` · ${edge.traces} traces` : ""}`,
           animated: true,
         }));
 
-        setGraph({ nodes, edges });
+        setGraph({ nodes, edges, candidates: data.rootCandidates || [], truncated: !!data.truncated });
       } catch {
         if (!cancelled) {
           setError("Failed to load root cause graph.");
@@ -96,18 +110,47 @@ export default function RootCauseGraph({ incidentId }) {
   }
 
   return (
-    <div
-      style={{
-        width: "100%",
-        height: 420,
-        border: "1px solid #444",
-        borderRadius: 8,
-      }}
-    >
-      <ReactFlow nodes={graph.nodes} edges={graph.edges} fitView>
-        <Background />
-        <Controls />
-      </ReactFlow>
+    <div>
+      <div
+        style={{
+          width: "100%",
+          height: 420,
+          border: "1px solid #444",
+          borderRadius: 8,
+        }}
+      >
+        <ReactFlow nodes={graph.nodes} edges={graph.edges} fitView>
+          <Background />
+          <Controls />
+        </ReactFlow>
+      </div>
+
+      {graph.truncated && (
+        <p style={{ color: "#e0a030", fontSize: 13 }}>
+          Graph truncated: more linked incidents exist than are shown.
+        </p>
+      )}
+
+      {graph.candidates.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <h4 style={{ margin: "0 0 6px" }}>Likely root cause</h4>
+          {graph.candidates.map((c, i) => (
+            <details key={c.incidentId} open={i === 0} style={{ marginBottom: 6 }}>
+              <summary>
+                <strong>{c.service}</strong> — confidence {pct(c.confidence)} (score {c.score})
+              </summary>
+              <ul style={{ margin: "6px 0 0", paddingLeft: 20, fontSize: 13 }}>
+                {c.reasons.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            </details>
+          ))}
+          <p style={{ fontSize: 12, opacity: 0.7, marginTop: 6 }}>
+            Ranked from timing and dependencies. This is correlation, not proof.
+          </p>
+        </div>
+      )}
     </div>
   );
 }

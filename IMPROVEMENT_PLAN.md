@@ -131,6 +131,8 @@ an **ML classifier that decides whether an incoming log is a real incident-worth
 3. **Handle ordering:** if the upstream incident doesn't exist yet, store a pending link and resolve it when the upstream incident opens (or re-run linking on every new incident, both directions).
 4. Remove the verbose per-step logging (debug level only).
 
+> **Status (5b):** Done. `rootCause.js` ranks candidates (coverage 0.4 / depth 0.3 / earliest 0.3, plus a link-support rule), the graph API returns `rootCandidates` with confidence and reasons, drawer and graph show them, BFS is cycle-safe and capped, `docs/root-cause.md` written, 263 backend tests. Measured offline (`npm run eval:root-cause`): 177/200 = 88.5% top-1 over 4 seeds (90% on the 3 seeds not used for tuning) vs 25.5% for the earliest-incident baseline. Accuracy comes from an in-memory harness on simulator traffic, not from live Kafka/ES runs.
+
 **Step 5b: ranking and honesty**
 1. Rank root-cause candidates: earliest error in the trace, deepest in the dependency chain, and highest trace coverage, producing a **confidence score** per candidate.
 2. Return `rootCandidates: [{incidentId, score, reasons[]}]` from the graph API, and show the score and reasons in the drawer and graph.
@@ -143,6 +145,8 @@ an **ML classifier that decides whether an incoming log is a real incident-worth
 ---
 
 ### Phase 6 — Hardening and API quality  *(medium; 1 chunk)*
+
+> **Status:** Done and verified live (328 backend tests, 9/9 mutations caught). Deviations from the list below: no `zod`, `helmet` or `express-rate-limit` (hand-written validation, security headers and limiter, no new dependencies); the suppressed total is now "last 24 h" from hourly counters rather than a lifetime sum of per-fingerprint keys; the rate limiter is per-process memory. `/readyz` verified against a wrong Elasticsearch URL (503, names it).
 
 **Fixes:** no auth, open CORS, unbounded `size`, no pagination, no input validation.
 

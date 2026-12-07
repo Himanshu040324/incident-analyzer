@@ -18,7 +18,7 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 | Alert deduplication (atomic Redis `SET NX EX`) + suppressed counter; recurrences update the open incident | Yes | `backend/src/alertEngine.js` |
 | Incidents stored in MongoDB, live "new incident" events | Yes | `alertEngine.js`, `IncidentsPanel.jsx` |
 | Optional Slack notification | Yes (set `SLACK_WEBHOOK_URL`) | `alertEngine.js` |
-| Topology-aware incident linking (cause → effect) + graph view | Yes; correlation with a direction, see [Root-cause linking](#root-cause-linking) | `causalCore.js`, `topology.json`, `RootCauseGraph.jsx` |
+| Topology-aware incident linking (cause → effect), ranked root-cause candidates with confidence and reasons, graph view | Yes; correlation with a direction, ~88% top-1 on simulator chaos runs, see [Root-cause linking](#root-cause-linking) | `causalCore.js`, `topology.json`, `RootCauseGraph.jsx` |
 | Acknowledge / resolve incidents | API only, no UI | `PATCH /api/incidents/:id` |
 | MTTR trend, leaderboard, summary analytics | API only, no UI | `GET /api/analytics/*` |
 | Simulator with a service dependency graph; chaos mode breaks one service and its callers fail because of it (press Enter, or use flags) | Yes | `simulator/` |
@@ -148,6 +148,12 @@ It does not depend on which incident opened first. When an incident opens, the l
 
 Linking runs a few seconds after an incident opens (`CAUSAL_LINK_DELAY_MS`), because the evidence logs are not searchable in Elasticsearch the instant the incident fires. Incidents are created with `linkedAt: null` and a sweeper in the detector process links them, so a restart loses nothing.
 
+### Ranking
+
+`GET /api/incidents/:id/graph` collects the linked group and returns `rootCandidates`, each with a `score`, a `confidence` (its share among the candidates), the three signals behind it (trace coverage, depth in the dependency chain, how early it opened) and plain-language `reasons`. The drawer shows them under the graph. Links backed by under half of the effect's sampled traces count as coincidence. The graph is cycle-safe and capped at `CAUSAL_GRAPH_MAX_NODES` incidents.
+
+Measured with `npm run eval:root-cause` (in `backend/`): over 200 simulated chaos runs the top candidate was the injected service **88.5%** of the time (150 runs not used for tuning: 90%), against 25.5% for "the earliest incident wins". These are simulator numbers, not production numbers. Algorithm, assumptions and limits: [docs/root-cause.md](docs/root-cause.md).
+
 **This is correlation with a direction, not proof of causation.** It cannot tell a real cascade from two unrelated errors that happened to occur in order on the same trace, and it knows nothing about services missing from `topology.json`.
 
 ## Ingestion guarantees
@@ -177,12 +183,14 @@ All backend settings are read once in [`backend/src/config/env.js`](backend/src/
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/logs` | Query: `service`, `level`, `q`, `from`, `to`, `size` |
-| GET | `/api/incidents` | Open incidents only |
+| GET | `/healthz` | Process is up (no dependency checks) |
+| GET | `/readyz` | 200 only if Mongo, Redis, Elasticsearch and Kafka answer within `READY_TIMEOUT_MS`; otherwise 503 naming the one that is down |
+| GET | `/api/logs` | Query: `service`, `level`, `q`, `from`, `to`, `size` (1–200, default 50), `page` (`page × size` ≤ 10 000). Invalid input is a 400 |
+| GET | `/api/incidents` | Query: `status` (`open` default, `acknowledged`, `resolved`, `all`), `limit` (1–200), `page`. Body is an array; totals are in `X-Total-Count`, `X-Page`, `X-Limit` |
 | GET | `/api/incidents/:id` | Includes suppressed-alert count from Redis |
 | GET | `/api/incidents/:id/graph` | Linked incidents (BFS over `incident_links`) |
-| PATCH | `/api/incidents/:id` | `{"action": "acknowledge" \| "resolve"}`. Atomic; 400 bad id/action, 404 unknown, 409 illegal transition |
-| GET | `/api/analytics/summary` | Today's incidents, avg MTTR, suppressed total, services seen |
+| PATCH | `/api/incidents/:id` | `{"action": "acknowledge" \| "resolve"}`, header `x-api-key`. Atomic; 401 bad/missing key, 400 bad id/action/JSON, 404 unknown, 409 illegal transition |
+| GET | `/api/analytics/summary` | Today's incidents, avg MTTR, duplicates suppressed in the last 24 h (hourly counters, no key scan), services seen. Cached `SUMMARY_CACHE_MS` (5 s) |
 | GET | `/api/analytics/mttr-trend` | 7-day MTTR per service per day |
 | GET | `/api/analytics/leaderboard` | Incident count per service, 7 days |
 
@@ -193,7 +201,7 @@ Socket.IO events pushed to the dashboard: `new-logs` (an array, batched) and `ne
 Stated plainly, because they matter more than the feature list:
 
 - **Root-cause links are correlation, not proof** (see [Root-cause linking](#root-cause-linking)). Coincidental baseline errors that happen to occur in dependency order on one trace can produce a link. Services not in `topology.json` are never linked, and the topology is hand-maintained.
-- **The graph does not yet rank candidates or show a confidence score;** the "root" is the node with no incoming edge. Ranking and a measured accuracy over repeated chaos runs are the next step (Phase 5b).
+- **Ranking is hand-weighted and noise-sensitive.** Weights and thresholds were not learned from real incidents, and a routine error burst in a dependency can still be ranked above the real cause (most of the ~12% misses). Accuracy was measured on simulator traffic only. See [docs/root-cause.md](docs/root-cause.md).
 - **Incidents never close by themselves.** A recurrence is attached to any still-open incident with the same fingerprint, however old, so an incident nobody resolves absorbs later bursts of the same error. There is no UI to acknowledge or resolve yet.
 - **Links appear a few seconds after an incident opens** (the link delay plus a sweep tick), not instantly.
 - **Links created by the old heuristic** (before topology-aware linking) are not removed from an existing database; they can connect incidents that were never related.
@@ -207,7 +215,7 @@ Stated plainly, because they matter more than the feature list:
 - **Partition count is not enforced:** `ensureTopics` creates `logs.raw` with 3 partitions but cannot change an existing topic; it logs a warning if the partition count is lower than configured.
 - **No DLQ tooling:** dead-lettered logs are kept but there is no UI or replay command.
 - **Live events can be lost:** Redis pub/sub does not buffer, so dashboards miss events while the API is down or reconnecting.
-- **No authentication, no pagination, no input validation** on the API; CORS is limited to one configured origin.
+- **API protection is basic.** One shared `API_KEY` guards `PATCH` (required when `NODE_ENV=production`); reads are open, there are no users or roles. The rate limiter (`RATE_LIMIT_MAX` per IP per window) lives in each API process's memory, so several instances each get their own budget, and behind a proxy `TRUST_PROXY` must be set or every client shares one IP. The security headers are a small hand-written subset of what `helmet` sets. `/api/logs` cannot page past 10 000 results (an Elasticsearch limit); narrow with `from`/`to`. The dashboard has no acknowledge/resolve button, so it never sends the key.
 - **Thin test coverage outside the alert path:** the log routes, analytics routes, graph BFS, indexer and causal linker have no tests, and nothing is tested against real Kafka/ES/Mongo/Redis.
 - **Dashboard gaps:** no UI yet for acknowledging/resolving incidents, MTTR, or analytics; the header's "Connected" indicator is static.
 

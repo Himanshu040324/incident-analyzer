@@ -23,6 +23,14 @@ function num(name, fallback) {
   return n;
 }
 
+function apiKey() {
+  const key = process.env.API_KEY || null;
+  if (!key && process.env.NODE_ENV === "production") {
+    throw new Error("API_KEY is required when NODE_ENV=production (it protects PATCH /api/incidents/:id)");
+  }
+  return key;
+}
+
 const config = Object.freeze({
   env: str("NODE_ENV", "development"),
   logLevel: str("LOG_LEVEL", "info"),
@@ -30,6 +38,15 @@ const config = Object.freeze({
   api: {
     port: num("API_PORT", 4000),
     corsOrigin: str("CORS_ORIGIN", "http://localhost:5173"),
+    // Shared secret for mutating routes (header x-api-key). Required in production.
+    apiKey: apiKey(),
+    rateLimitWindowMs: num("RATE_LIMIT_WINDOW_MS", 60000),
+    rateLimitMax: num("RATE_LIMIT_MAX", 300), // requests per IP per window
+    // Set to the number of proxies in front of the API (1 behind nginx/ALB) so rate limiting
+    // sees real client IPs; leave 0 when clients connect directly.
+    trustProxy: num("TRUST_PROXY", 0),
+    summaryCacheMs: num("SUMMARY_CACHE_MS", 5000),
+    readyTimeoutMs: num("READY_TIMEOUT_MS", 2000),
   },
 
   kafka: {
@@ -82,6 +99,8 @@ const config = Object.freeze({
     // Wait before linking so the evidence logs have been indexed (bulk wait + refresh ~ 2s).
     linkDelayMs: num("CAUSAL_LINK_DELAY_MS", 3000),
     sweepIntervalMs: num("CAUSAL_SWEEP_INTERVAL_MS", 2000),
+    // Largest root-cause graph the API will assemble for one incident.
+    graphMaxNodes: num("CAUSAL_GRAPH_MAX_NODES", 50),
   },
 
   detector: {
