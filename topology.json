@@ -1,0 +1,10 @@
+{
+  "_comment": "Service dependency graph shared by the simulator and the backend. 'dependsOn' lists the services a service CALLS. When a dependency fails, its callers fail because of it.",
+  "services": {
+    "api-gateway": { "dependsOn": ["auth-service", "order-service", "delivery-service"] },
+    "delivery-service": { "dependsOn": ["order-service"] },
+    "order-service": { "dependsOn": ["payment-service"] },
+    "auth-service": { "dependsOn": [] },
+    "payment-service": { "dependsOn": [] }
+  }
+}

@@ -73,6 +73,17 @@ const config = Object.freeze({
     retryBaseMs: num("INDEXER_RETRY_BASE_MS", 200),
   },
 
+  causal: {
+    topologyPath: str("TOPOLOGY_PATH", path.resolve(__dirname, "../../../topology.json")),
+    // How long before an incident's own error in a trace to look for a dependency's error.
+    traceWindowMs: num("CAUSAL_TRACE_WINDOW_MS", 30000),
+    // An upstream incident only counts if it was active within this long of the evidence.
+    incidentWindowMs: num("CAUSAL_INCIDENT_WINDOW_MS", 60000),
+    // Wait before linking so the evidence logs have been indexed (bulk wait + refresh ~ 2s).
+    linkDelayMs: num("CAUSAL_LINK_DELAY_MS", 3000),
+    sweepIntervalMs: num("CAUSAL_SWEEP_INTERVAL_MS", 2000),
+  },
+
   detector: {
     windowMs: num("WINDOW_MS", 60000),
     errorThreshold: num("ERROR_THRESHOLD", 5),

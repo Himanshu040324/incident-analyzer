@@ -1,6 +1,9 @@
 // imports
 const { Kafka } = require("kafkajs");
-const { generateLog, generateTraceId, SERVICES } = require("./schema");
+const fs = require("fs");
+const path = require("path");
+const { generateLog, generateTraceId } = require("./schema");
+const { createGraph, planRequest } = require("./flow");
 
 // Kafka
 const BROKERS = (process.env.KAFKA_BROKERS || "localhost:9092").split(",").map((b) => b.trim());
@@ -10,53 +13,61 @@ const kafka = new Kafka({ brokers: BROKERS });
 
 const producer = kafka.producer();
 
-const serviceNames = Object.keys(SERVICES);
-
-let chaosMode = false;
-
 // -----------------------------
-// Pick log level
+// Topology + chaos
 // -----------------------------
-function pickLevel() {
-  const rand = Math.random();
+const topologyFile = process.env.TOPOLOGY_PATH || path.resolve(__dirname, "../topology.json");
+const graph = createGraph(JSON.parse(fs.readFileSync(topologyFile, "utf8")));
 
-  if (chaosMode) {
-    if (rand < 0.7) return "ERROR";
-    if (rand < 0.9) return "WARN";
-    return "INFO";
-  }
+// Command line: node index.js --chaos-root=payment-service --chaos-after=20 --chaos-duration=30
+//   --chaos-root      service to break (default: a random one that other services depend on)
+//   --chaos-after     start chaos automatically after N seconds (default: only when you press ENTER)
+//   --chaos-duration  seconds the failure lasts (default 30)
+//   --interval-ms     time between new requests (default 500)
+// Ground truth (which service was broken, and when) is appended to $TRUTH_FILE if set.
+const args = Object.fromEntries(
+  process.argv.slice(2).filter((a) => a.startsWith("--")).map((a) => a.slice(2).split("=")).map(([k, v]) => [k, v ?? true]),
+);
+const CHAOS_DURATION_MS = Number(args["chaos-duration"] || 30) * 1000;
+const INTERVAL_MS = Number(args["interval-ms"] || 500);
 
-  if (rand < 0.05) return "ERROR";
-  if (rand < 0.2) return "WARN";
-  return "INFO";
+let chaos = null; // { root } while a failure is active
+
+function recordTruth(event) {
+  if (process.env.TRUTH_FILE) fs.appendFileSync(process.env.TRUTH_FILE, JSON.stringify(event) + "\n");
 }
 
-// -----------------------------
-// Chaos Mode
-// -----------------------------
-function startChaosMode() {
-  if (chaosMode) {
-    console.log("⚠️ Chaos mode already running.");
+function startChaos() {
+  if (chaos) {
+    console.log("⚠️ Chaos already running.");
+    return;
+  }
+  const root =
+    args["chaos-root"] ||
+    pickRandom(graph.services.filter((s) => graph.services.some((o) => graph.deps[o].includes(s))));
+  if (!graph.services.includes(root)) {
+    console.log(`❌ Unknown service "${root}". Known: ${graph.services.join(", ")}`);
     return;
   }
 
-  chaosMode = true;
-  console.log("\n🔥 CHAOS MODE ENABLED (30 seconds)\n");
+  chaos = { root };
+  recordTruth({ event: "chaos_start", root, at: new Date().toISOString(), durationMs: CHAOS_DURATION_MS });
+  console.log(`\n🔥 CHAOS: ${root} is failing for ${CHAOS_DURATION_MS / 1000}s (callers will fail because of it)\n`);
 
   setTimeout(() => {
-    chaosMode = false;
-    console.log("\n✅ CHAOS MODE DISABLED\n");
-  }, 30000);
+    recordTruth({ event: "chaos_end", root, at: new Date().toISOString() });
+    chaos = null;
+    console.log("\n✅ CHAOS ENDED\n");
+  }, CHAOS_DURATION_MS);
 }
+
+const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
 process.stdin.resume();
 process.stdin.setEncoding("utf8");
-
 console.log("Press ENTER anytime to start Chaos Mode.");
-
-process.stdin.on("data", () => {
-  startChaosMode();
-});
+process.stdin.on("data", startChaos);
+if (args["chaos-after"]) setTimeout(startChaos, Number(args["chaos-after"]) * 1000);
 
 // -----------------------------
 // Connect Producer
@@ -95,53 +106,14 @@ async function publishLog(log) {
 // Generate ONE distributed request
 // -----------------------------
 async function generateRequestFlow() {
+  const traceId = generateTraceId(); // every request gets ONE trace id
 
-  // Every request gets ONE trace id
-  const traceId = generateTraceId();
+  for (const step of planRequest(graph, Math.random, chaos)) {
+    const message = step.cascadeFrom ? `Upstream ${step.cascadeFrom} failed` : null;
+    await publishLog(generateLog(step.service, step.level, traceId, message));
 
-  // Random path length (2-4 services)
-  const flowLength = Math.floor(Math.random() * 3) + 2;
-
-  // Shuffle services
-  const shuffled = [...serviceNames].sort(() => Math.random() - 0.5);
-
-  const selectedServices = shuffled.slice(0, flowLength);
-
-  let firstErrorOccurred = false;
-
-  for (const service of selectedServices) {
-
-    let level;
-
-    if (chaosMode) {
-
-      // First service fails most often
-      if (!firstErrorOccurred && Math.random() < 0.8) {
-        level = "ERROR";
-        firstErrorOccurred = true;
-      }
-
-      // Downstream services fail because upstream failed
-      else if (firstErrorOccurred && Math.random() < 0.7) {
-        level = "ERROR";
-      }
-
-      else {
-        level = Math.random() < 0.5 ? "WARN" : "INFO";
-      }
-
-    } else {
-      level = pickLevel();
-    }
-
-    const log = generateLog(service, level, traceId);
-
-    await publishLog(log);
-
-    // Small delay between services
-    await new Promise((r) =>
-      setTimeout(r, Math.floor(Math.random() * 300) + 150)
-    );
+    // small delay between services (callee logs before its caller)
+    await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 300) + 150));
   }
 }
 
@@ -166,7 +138,7 @@ async function run() {
 
     }
 
-  }, 500);
+  }, INTERVAL_MS);
 }
 
 run();

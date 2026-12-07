@@ -10,6 +10,10 @@ const alert = (over = {}) => ({
   timestamp: "2026-01-01T00:00:00.000Z",
   count: 6,
   traceIds: ["t1", "t2"],
+  traces: [
+    { traceId: "t1", timestamp: "2026-01-01T00:00:00.000Z" },
+    { traceId: "t2", timestamp: "2026-01-01T00:00:00.100Z" },
+  ],
   ...over,
 });
 
@@ -17,28 +21,34 @@ function setup(overrides = {}) {
   const redis = overrides.redis || createFakeRedis();
   const collection = overrides.collection || createFakeCollection();
   const notify = overrides.notify || jest.fn().mockResolvedValue();
-  const linkIncident = overrides.linkIncident || jest.fn().mockResolvedValue();
   const { processAlert } = createAlertProcessor({
     redis,
     getCollection: () => collection,
     notify,
-    linkIncident,
     logger: silentLogger,
     dedupTtlSeconds: 300,
   });
-  return { processAlert, redis, collection, notify, linkIncident };
+  return { processAlert, redis, collection, notify };
 }
 
 describe("processAlert", () => {
-  test("first alert creates an incident, notifies and links", async () => {
-    const { processAlert, collection, notify, linkIncident } = setup();
+  test("first alert creates an incident and notifies", async () => {
+    const { processAlert, collection, notify } = setup();
     const r = await processAlert(alert());
 
     expect(r.action).toBe("created");
     expect(collection.docs).toHaveLength(1);
     expect(collection.docs[0]).toMatchObject({ status: "open", service: "payment-service", count: 6 });
     expect(notify).toHaveBeenCalledTimes(1);
-    expect(linkIncident).toHaveBeenCalledTimes(1);
+  });
+
+  test("the incident keeps when each trace failed, and is marked as waiting for root-cause linking", async () => {
+    const { processAlert, collection } = setup();
+    await processAlert(alert());
+    const doc = collection.docs[0];
+
+    expect(doc.traces).toEqual(alert().traces);
+    expect(doc.linkedAt).toBeNull(); // explicit null: the link sweeper picks it up
   });
 
   test("notification receives the saved incident (with _id)", async () => {
@@ -133,18 +143,10 @@ describe("processAlert", () => {
 
   test("a failing notification does not undo or fail the incident", async () => {
     const notify = jest.fn().mockRejectedValue(new Error("slack down"));
-    const { processAlert, collection, linkIncident } = setup({ notify });
+    const { processAlert, collection } = setup({ notify });
 
     const r = await processAlert(alert());
     expect(r.action).toBe("created");
-    expect(collection.docs).toHaveLength(1);
-    expect(linkIncident).toHaveBeenCalled(); // linking still runs
-  });
-
-  test("a failing causal link does not fail the alert", async () => {
-    const linkIncident = jest.fn().mockRejectedValue(new Error("es down"));
-    const { processAlert, collection } = setup({ linkIncident });
-    await expect(processAlert(alert())).resolves.toMatchObject({ action: "created" });
     expect(collection.docs).toHaveLength(1);
   });
 

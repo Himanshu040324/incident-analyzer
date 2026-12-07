@@ -1,104 +1,69 @@
+// Wires the pure linker (causalCore.js) to Elasticsearch and MongoDB.
+const config = require("./config/env");
+const topology = require("./config/topology");
+const logger = require("./logger");
 const { getDb } = require("./config/mongo");
 const { esClient, SEARCH_INDEX } = require("./config/elasticsearch");
-const logger = require("./logger");
+const { createCausalLinker } = require("./causalCore");
 
-const CAUSAL_WINDOW_MS = 5000;
-
-// NOTE: this is a heuristic and is replaced in Phase 5 (topology-aware linking).
-// For each trace on a new incident, find ERROR/CRITICAL logs from *other*
-// services in the preceding window and link their latest incident to this one.
-async function linkCausalIncidents(newIncident) {
-  if (!newIncident) {
-    logger.debug("causal: no incident received");
-    return;
-  }
-
-  logger.debug(
-    {
-      incidentId: String(newIncident._id),
-      service: newIncident.service,
-      traceIds: newIncident.traceIds,
-    },
-    "causal: linking new incident",
-  );
-
-  const db = getDb();
-
-  for (const traceId of newIncident.traceIds || []) {
-    const { hits } = await esClient.search({
-      index: SEARCH_INDEX,
-      allow_no_indices: true,
-      size: 50,
-      sort: [{ timestamp: "asc" }],
-      query: {
-        bool: {
-          must: [
-            { term: { traceId } },
-            { terms: { level: ["ERROR", "CRITICAL"] } },
-          ],
-          filter: [
-            {
-              range: {
-                timestamp: {
-                  gte: new Date(
-                    new Date(newIncident.firstSeenAt).getTime() -
-                      CAUSAL_WINDOW_MS,
-                  ).toISOString(),
-                  lt: newIncident.firstSeenAt,
-                },
-              },
-            },
-          ],
-        },
+// ERROR/CRITICAL logs of one trace in [from, to), oldest first.
+async function searchTraceErrors(traceId, { from, to }) {
+  const { hits } = await esClient.search({
+    index: SEARCH_INDEX,
+    allow_no_indices: true,
+    ignore_unavailable: true,
+    size: 100,
+    sort: [{ timestamp: "asc" }],
+    query: {
+      bool: {
+        filter: [
+          { term: { traceId } },
+          { terms: { level: ["ERROR", "CRITICAL"] } },
+          { range: { timestamp: { gte: new Date(from).toISOString(), lt: new Date(to).toISOString() } } },
+        ],
       },
-    });
-
-    const upstreamErrors = hits.hits
-      .map((hit) => hit._source)
-      .filter((log) => log.service !== newIncident.service);
-
-    logger.debug(
-      { traceId, hits: hits.hits.length, upstream: upstreamErrors.length },
-      "causal: trace searched",
-    );
-
-    for (const upstream of upstreamErrors) {
-      const causeIncident = await db
-        .collection("incidents")
-        .findOne({ service: upstream.service }, { sort: { firstSeenAt: -1 } });
-
-      if (!causeIncident) {
-        logger.debug({ service: upstream.service }, "causal: no incident for upstream service");
-        continue;
-      }
-
-      if (String(causeIncident._id) === String(newIncident._id)) continue;
-
-      const result = await db.collection("incident_links").updateOne(
-        {
-          sourceIncidentId: causeIncident._id,
-          targetIncidentId: newIncident._id,
-          traceId,
-        },
-        {
-          $setOnInsert: {
-            sourceIncidentId: causeIncident._id,
-            targetIncidentId: newIncident._id,
-            traceId,
-            delayMs:
-              new Date(newIncident.firstSeenAt) - new Date(upstream.timestamp),
-            createdAt: new Date(),
-          },
-        },
-        { upsert: true },
-      );
-
-      logger.debug(
-        { source: String(causeIncident._id), target: String(newIncident._id), inserted: result.upsertedCount },
-        "causal: link processed",
-      );
-    }
-  }
+    },
+  });
+  return hits.hits.map((h) => h._source);
 }
 
-module.exports = { linkCausalIncidents };
+// Incidents of the given services whose active interval (first seen .. last seen),
+// widened to [from, to], overlaps. Incidents saved without lastSeenAt use firstSeenAt.
+async function findIncidents({ services, from, to, excludeId }) {
+  const query = {
+    service: { $in: services },
+    firstSeenAt: { $lte: new Date(to) },
+    $or: [
+      { lastSeenAt: { $gte: new Date(from) } },
+      { lastSeenAt: { $exists: false }, firstSeenAt: { $gte: new Date(from) } },
+    ],
+  };
+  if (excludeId) query._id = { $ne: excludeId };
+  return getDb().collection("incidents").find(query).toArray();
+}
+
+const links = {
+  listByTarget: (targetId) => getDb().collection("incident_links").find({ targetIncidentId: targetId }).toArray(),
+  deleteMany: (ids) => getDb().collection("incident_links").deleteMany({ _id: { $in: ids } }),
+  async upsert(link) {
+    const key = {
+      sourceIncidentId: link.sourceIncidentId,
+      targetIncidentId: link.targetIncidentId,
+      traceId: link.traceId,
+    };
+    await getDb()
+      .collection("incident_links")
+      .updateOne(key, { $set: { delayMs: link.delayMs }, $setOnInsert: { createdAt: new Date() } }, { upsert: true });
+  },
+};
+
+const linker = createCausalLinker({
+  topology,
+  searchTraceErrors,
+  findIncidents,
+  links,
+  config: config.causal,
+  logger,
+});
+
+module.exports = { linkCausalIncidents: linker.linkIncident };

@@ -22,6 +22,21 @@ jobs:
       - run: npm run lint
       - run: npm test
 
+  simulator:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: simulator
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: simulator/package-lock.json
+      - run: npm ci
+      - run: npm test
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

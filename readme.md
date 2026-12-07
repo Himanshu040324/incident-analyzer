@@ -18,10 +18,10 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 | Alert deduplication (atomic Redis `SET NX EX`) + suppressed counter; recurrences update the open incident | Yes | `backend/src/alertEngine.js` |
 | Incidents stored in MongoDB, live "new incident" events | Yes | `alertEngine.js`, `IncidentsPanel.jsx` |
 | Optional Slack notification | Yes (set `SLACK_WEBHOOK_URL`) | `alertEngine.js` |
-| Trace-based incident linking + graph view | Heuristic, see limitations | `causalLinker.js`, `RootCauseGraph.jsx` |
+| Topology-aware incident linking (cause → effect) + graph view | Yes; correlation with a direction, see [Root-cause linking](#root-cause-linking) | `causalCore.js`, `topology.json`, `RootCauseGraph.jsx` |
 | Acknowledge / resolve incidents | API only, no UI | `PATCH /api/incidents/:id` |
 | MTTR trend, leaderboard, summary analytics | API only, no UI | `GET /api/analytics/*` |
-| Chaos mode in the simulator (press Enter) | Yes | `simulator/index.js` |
+| Simulator with a service dependency graph; chaos mode breaks one service and its callers fail because of it (press Enter, or use flags) | Yes | `simulator/` |
 
 ## Architecture
 
@@ -74,11 +74,15 @@ incident-analyzer/
 │       ├── notifier.js         # Slack + socket notification, never throws
 │       ├── app.js              # Express app factory (used by apps/api.js and tests)
 │       ├── middleware/         # ObjectId validation
-│       ├── causalLinker.js     # trace-based incident linking (heuristic)
+│       ├── topology.js         # dependency graph: transitive closure, cycle check (tested)
+│       ├── causalCore.js       # cause -> effect linking rules, reconciliation (tested)
+│       ├── causalLinker.js     # wires causalCore to Elasticsearch + Mongo
+│       ├── linkSweeper.js      # links new incidents a few seconds after they open (durable)
 │       ├── logger.js           # pino logger
 │       ├── config/             # env.js (validated config), mongo + indexes.js, redis, elasticsearch, topics
 │       └── routes/             # logs.js, incidents.js (incidents + analytics + graph)
 ├── backend/test/               # Jest unit tests
+├── topology.json               # service dependency graph, shared by the simulator and the backend
 ├── .github/workflows/ci.yml    # lint + test + build on every push/PR
 ├── frontend/                   # React dashboard (src/components/*)
 ├── simulator/                  # Kafka log producer with trace-correlated flows + chaos mode
@@ -108,7 +112,8 @@ cd backend && npm run dev
 #    or run them separately, one terminal each:
 #    npm run api   |   npm run indexer   |   npm run detector
 
-# 5. Start the log simulator (new terminal). Press ENTER for 30s of chaos mode.
+# 5. Start the log simulator (new terminal). Press ENTER to break a random service for 30s,
+#    or choose it: node index.js --chaos-root=payment-service --chaos-after=20 --chaos-duration=30
 cd simulator && node index.js
 
 # 6. Start the dashboard (new terminal)
@@ -122,10 +127,28 @@ Elasticsearch needs a minute to become ready on first start.
 ```bash
 cd backend && npm test        # Jest unit tests (no infrastructure needed)
 cd backend && npm run lint
+cd simulator && npm test    # the request/failure planner (Node's built-in test runner)
 cd frontend && npm run lint && npm run build
 ```
 
 GitHub Actions runs the same commands on every push to `master` and on every pull request. Coverage today: the window counter, fingerprinting/normalization, the alert-to-incident pipeline (including a concurrent-duplicate race test), the incident state machine, the notifier, and the incident HTTP routes (via supertest, with in-memory fakes for Mongo/Redis). There are no integration tests against real infrastructure yet.
+
+## Root-cause linking
+
+`topology.json` lists, for each service, the services it **calls** (`dependsOn`). If `order-service` calls `payment-service` and payment breaks, order's calls fail, so the `payment-service` incident is a possible **cause** of the `order-service` incident. Links are stored as `cause → effect` in `incident_links`.
+
+A link is created only when **all** of these hold (`backend/src/causalCore.js`):
+
+1. the effect's service really depends on the cause's service (directly or indirectly), per `topology.json`;
+2. in a trace they share, the dependency logged an ERROR/CRITICAL **before** the effect's service did, and within `CAUSAL_TRACE_WINDOW_MS` (30 s);
+3. the cause incident was active around that error (within `CAUSAL_INCIDENT_WINDOW_MS`, 60 s), so an old incident of the right service is never picked;
+4. no closer cause explains it: if both `payment` and `order` incidents qualify for `api-gateway`, only `order → api-gateway` is kept.
+
+It does not depend on which incident opened first. When an incident opens, the linker checks it as an effect *and* as a cause of existing incidents, and reconciles the stored links (adds missing ones, removes shortcut edges that a newly opened intermediate incident makes redundant).
+
+Linking runs a few seconds after an incident opens (`CAUSAL_LINK_DELAY_MS`), because the evidence logs are not searchable in Elasticsearch the instant the incident fires. Incidents are created with `linkedAt: null` and a sweeper in the detector process links them, so a restart loses nothing.
+
+**This is correlation with a direction, not proof of causation.** It cannot tell a real cascade from two unrelated errors that happened to occur in order on the same trace, and it knows nothing about services missing from `topology.json`.
 
 ## Ingestion guarantees
 
@@ -169,8 +192,11 @@ Socket.IO events pushed to the dashboard: `new-logs` (an array, batched) and `ne
 
 Stated plainly, because they matter more than the feature list:
 
-- **"Root cause" is a heuristic, not causal analysis.** The linker connects an incident to the *latest* incident of any service that logged an error on the same trace in the previous 5 s. There is no service dependency model, no check that the linked incident is recent, and if the upstream incident doesn't exist yet, no link is made, so results depend on event arrival order. Treat the graph as "correlated by trace", not "proven cause".
-- **The simulator's failure order is random,** so "upstream" in the demo only means "logged first".
+- **Root-cause links are correlation, not proof** (see [Root-cause linking](#root-cause-linking)). Coincidental baseline errors that happen to occur in dependency order on one trace can produce a link. Services not in `topology.json` are never linked, and the topology is hand-maintained.
+- **The graph does not yet rank candidates or show a confidence score;** the "root" is the node with no incoming edge. Ranking and a measured accuracy over repeated chaos runs are the next step (Phase 5b).
+- **Incidents never close by themselves.** A recurrence is attached to any still-open incident with the same fingerprint, however old, so an incident nobody resolves absorbs later bursts of the same error. There is no UI to acknowledge or resolve yet.
+- **Links appear a few seconds after an incident opens** (the link delay plus a sweep tick), not instantly.
+- **Links created by the old heuristic** (before topology-aware linking) are not removed from an existing database; they can connect incidents that were never related.
 - **The detector is a fixed threshold** (default: more than 5 errors per service per 60 s) with in-memory state; it resets on restart.
 - **The detector still groups by service, not by error type:** it counts all of a service's ERROR/CRITICAL logs in the window, and the incident is labelled with whichever message crossed the threshold. Fixing this properly belongs with the ML classifier work.
 - **A recurrence that arrives while the first alert is still being saved** is only counted in the Redis suppressed counter, not on the incident.

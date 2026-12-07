@@ -4,6 +4,10 @@ const { Kafka } = require("kafkajs");
 const { processAlert } = require("./alertEngine");
 const { createWindowCounter, createRedisWindowStore } = require("./windowCounter");
 const { createDetector } = require("./detectorCore");
+const { createLinkSweeper } = require("./linkSweeper");
+const { linkCausalIncidents } = require("./causalLinker");
+const { getDb } = require("./config/mongo");
+const { esClient } = require("./config/elasticsearch");
 const { connectMongo, closeMongo } = require("./config/mongo");
 const redisClient = require("./config/redis");
 const config = require("./config/env");
@@ -21,8 +25,24 @@ const windowCounter = createWindowCounter({
 
 const detector = createDetector({ windowCounter, processAlert, logger });
 
+// Root-cause linking runs a few seconds after an incident opens (see linkSweeper.js).
+const incidents = () => getDb().collection("incidents");
+const sweeper = createLinkSweeper({
+  findDue: () =>
+    incidents()
+      .find({ linkedAt: { $type: "null" }, createdAt: { $lte: new Date(Date.now() - config.causal.linkDelayMs) } })
+      .sort({ createdAt: 1 })
+      .limit(20)
+      .toArray(),
+  link: linkCausalIncidents,
+  markLinked: (id) => incidents().updateOne({ _id: id }, { $set: { linkedAt: new Date() } }),
+  intervalMs: config.causal.sweepIntervalMs,
+  logger,
+});
+
 async function run() {
   await connectMongo();
+  sweeper.start();
   await consumer.connect();
   await consumer.subscribe({ topic: config.kafka.topic, fromBeginning: config.kafka.detectorFromBeginning });
 
@@ -38,6 +58,8 @@ async function run() {
 
 async function stop() {
   await consumer.disconnect();
+  await sweeper.stop();
+  await esClient.close();
   await closeMongo();
   await redisClient.quit();
 }

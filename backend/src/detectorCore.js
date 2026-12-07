@@ -33,6 +33,7 @@ function createDetector({ windowCounter, processAlert, logger }) {
       message: log.message,
       traceId: log.traceId,
       level: log.level,
+      timestamp: log.timestamp,
     });
     stats.processed++;
 

@@ -123,6 +123,8 @@ an **ML classifier that decides whether an incoming log is a real incident-worth
 
 **Fixes:** causal links to arbitrary stale incidents, order-dependent links, no topology, root cause = "no incoming edge".
 
+> **Status:** Step 5a done and verified live against ground truth (245 backend + 7 simulator tests): topology file shared by simulator and backend, cause-before-effect + dependency + time-window rules, transitive reduction, order-independent linking with reconciliation, durable link sweeper. Live chaos run (payment-service broken): 37 links, 0 rule violations, graph root = payment-service. Not done (5b): ranking/confidence, `docs/root-cause.md`, accuracy over ~50 runs.
+
 **Step 5a: topology and correct linking**
 1. Define a **service dependency graph** (`topology.json`), for example `api-gateway → auth-service → payment-service → database`. Use it in the simulator so failures actually propagate **down** the dependency path, not in random order.
 2. Link incidents only when **all** hold: same trace, upstream service is a real dependency of the downstream one, the upstream error occurred before the downstream one, and the upstream incident's time window overlaps (within a bounded window, for example ±60 s). No more "latest incident ever".

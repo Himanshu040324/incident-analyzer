@@ -13,6 +13,8 @@ const INDEX_SPECS = {
     { key: { createdAt: -1 } },
     // analytics mttr-trend / summary: { status: "resolved", firstSeenAt: >= x }
     { key: { status: 1, firstSeenAt: -1 } },
+    // link sweeper: { linkedAt: null, createdAt <= cutoff } sorted by createdAt
+    { key: { linkedAt: 1, createdAt: 1 } },
   ],
   incident_links: [
     // one link per (source, target, trace); its prefix also serves "links where source = X"

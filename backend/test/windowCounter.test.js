@@ -149,6 +149,16 @@ describe("redis window store: shared, durable state", () => {
   });
 });
 
+describe("the log's own timestamp travels with each window entry", () => {
+  for (const name of Object.keys(stores)) {
+    test(`(${name} store)`, async () => {
+      const c = createWindowCounter({ store: stores[name](), windowMs: 60000, threshold: 9, now: makeClock(5000).now });
+      const { entries } = await c.record("svc", err({ timestamp: "2026-12-07T10:00:00.250Z" }));
+      expect(entries[0].timestamp).toBe("2026-12-07T10:00:00.250Z");
+    });
+  }
+});
+
 describe("buildAlert", () => {
   const entries = (levels) =>
     levels.map((level, i) => ({ time: i, message: "m", traceId: `t${i}`, level }));
@@ -178,6 +188,27 @@ describe("buildAlert", () => {
     expect(a.errorType).toBe("DB timeout");
     expect(a.message).toBe("DB timeout");
     expect(a.service).toBe("svc");
+  });
+
+  test("traces record when each trace failed, using the log's own timestamp", () => {
+    const es = [
+      { time: 1, message: "m", traceId: "t1", level: "ERROR", timestamp: "2026-12-07T10:00:00.100Z" },
+      { time: 2, message: "m", traceId: "t2", level: "ERROR", timestamp: "2026-12-07T10:00:00.200Z" },
+    ];
+    expect(buildAlert("svc", { message: "m" }, es).traces).toEqual([
+      { traceId: "t1", timestamp: "2026-12-07T10:00:00.100Z" },
+      { traceId: "t2", timestamp: "2026-12-07T10:00:00.200Z" },
+    ]);
+  });
+
+  test("traces fall back to the processing time when a log carried no timestamp", () => {
+    const es = [{ time: Date.parse("2026-12-07T10:00:00.000Z"), message: "m", traceId: "t1", level: "ERROR" }];
+    expect(buildAlert("svc", { message: "m" }, es).traces).toEqual([{ traceId: "t1", timestamp: "2026-12-07T10:00:00.000Z" }]);
+  });
+
+  test("traces are limited to the last five, like traceIds", () => {
+    const es = Array.from({ length: 8 }, (_, i) => ({ time: i, message: "m", traceId: `t${i}`, level: "ERROR" }));
+    expect(buildAlert("svc", { message: "m" }, es).traces.map((t) => t.traceId)).toEqual(["t3", "t4", "t5", "t6", "t7"]);
   });
 
   test("uses the provided timestamp", () => {

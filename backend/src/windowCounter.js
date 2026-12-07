@@ -34,7 +34,13 @@ function createRedisWindowStore(redis, { keyPrefix = "window:" } = {}) {
       const id = entry.id ?? crypto.randomUUID();
       // The member excludes the time, so a redelivered message maps to the same member
       // (ZADD just refreshes its score) instead of adding a second one.
-      const member = JSON.stringify({ id, message: entry.message, traceId: entry.traceId, level: entry.level });
+      const member = JSON.stringify({
+        id,
+        message: entry.message,
+        traceId: entry.traceId,
+        level: entry.level,
+        timestamp: entry.timestamp, // the log's own time (kept for root-cause ordering)
+      });
 
       const results = await redis
         .multi()
@@ -75,6 +81,12 @@ function buildAlert(service, log, entries, timestamp = new Date().toISOString())
     timestamp,
     count: entries.length,
     traceIds: entries.slice(-5).map((e) => e.traceId),
+    // When each of those traces failed in THIS service. Root-cause linking needs it to
+    // check that a dependency's error came first.
+    traces: entries.slice(-5).map((e) => ({
+      traceId: e.traceId,
+      timestamp: e.timestamp ?? new Date(e.time).toISOString(),
+    })),
   };
 }
 

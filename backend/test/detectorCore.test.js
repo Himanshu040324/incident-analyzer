@@ -23,6 +23,16 @@ test("raises an alert once errors exceed the threshold", async () => {
   expect(processAlert.mock.calls[0][0]).toMatchObject({ service: "payment-service", count: 3, severity: "WARNING" });
 });
 
+test("the alert records when each trace failed (the log's timestamp, not processing time)", async () => {
+  const { detector, processAlert } = setup({ threshold: 1 });
+  await detector.handleMessage(msg(log({ traceId: "ta", timestamp: "2026-12-07T10:00:00.100Z" })));
+  await detector.handleMessage(msg(log({ traceId: "tb", timestamp: "2026-12-07T10:00:00.350Z" })));
+  expect(processAlert.mock.calls[0][0].traces).toEqual([
+    { traceId: "ta", timestamp: "2026-12-07T10:00:00.100Z" },
+    { traceId: "tb", timestamp: "2026-12-07T10:00:00.350Z" },
+  ]);
+});
+
 test("a CRITICAL in the window makes the alert CRITICAL", async () => {
   const { detector, processAlert } = setup({ threshold: 1 });
   await detector.handleMessage(msg(log({ level: "CRITICAL" })));

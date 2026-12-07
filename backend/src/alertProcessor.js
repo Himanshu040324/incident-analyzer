@@ -5,10 +5,10 @@ const { recordRecurrence } = require("./incidentLifecycle");
 //
 // Order matters:
 //  1. claim the dedup key atomically (SET NX EX) -- exactly one concurrent caller wins
-//  2. persist the incident
-//  3. only then notify and link; failures there never undo the incident
+//  2. persist the incident (with linkedAt: null, the to-do marker for root-cause linking)
+//  3. only then notify; a failed notification never undoes the incident
 // If persisting fails, the claim is released so the next alert can retry.
-function createAlertProcessor({ redis, getCollection, notify, linkIncident, logger, dedupTtlSeconds }) {
+function createAlertProcessor({ redis, getCollection, notify, logger, dedupTtlSeconds }) {
   async function countSuppressed(fingerprint) {
     const key = `suppressed:${fingerprint}`;
     await redis.incr(key);
@@ -29,6 +29,8 @@ function createAlertProcessor({ redis, getCollection, notify, linkIncident, logg
       resolvedAt: null,
       count: alert.count,
       traceIds: alert.traceIds || [],
+      traces: alert.traces || [],
+      linkedAt: null, // set by the link sweeper once root-cause linking has run
       status: "open",
       createdAt: new Date(),
     };
@@ -80,7 +82,6 @@ function createAlertProcessor({ redis, getCollection, notify, linkIncident, logg
     }
 
     await safely("notify", () => notify(incident));
-    await safely("causal link", () => linkIncident(incident));
     return { action: "created", fingerprint, incident };
   }
 

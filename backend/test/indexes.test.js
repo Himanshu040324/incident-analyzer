@@ -21,6 +21,11 @@ test("covers the recurrence lookup, the open-incident list and the causal-linker
   expect(keys).toContain(JSON.stringify({ service: 1, firstSeenAt: -1 }));
 });
 
+test("the link sweeper's lookup is indexed", () => {
+  const keys = INDEX_SPECS.incidents.map((s) => JSON.stringify(s.key));
+  expect(keys).toContain(JSON.stringify({ linkedAt: 1, createdAt: 1 }));
+});
+
 test("ensureIndexes creates every collection's indexes", async () => {
   const created = {};
   const db = { collection: (name) => ({ createIndexes: async (specs) => (created[name] = specs) }) };
