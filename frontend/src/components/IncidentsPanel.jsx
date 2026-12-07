@@ -33,13 +33,21 @@ const SEVERITY_STYLES = {
 
 export default function IncidentsPanel({ onSelect }) {
   const [incidents, setIncidents] = useState([]);
+  const [state, setState] = useState("loading"); // loading | ready | error
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
     axios
       .get(`${API_URL}/api/incidents`)
-      .then((res) => setIncidents(res.data))
+      .then((res) => {
+        if (cancelled) return;
+        setIncidents(res.data);
+        setState("ready");
+      })
       .catch((err) => {
         console.error("Failed to fetch incidents:", err);
+        if (!cancelled) setState("error");
       });
 
     const handler = (incident) => {
@@ -48,8 +56,11 @@ export default function IncidentsPanel({ onSelect }) {
 
     socket.on("new-incident", handler);
 
-    return () => socket.off("new-incident", handler);
-  }, []);
+    return () => {
+      cancelled = true;
+      socket.off("new-incident", handler);
+    };
+  }, [attempt]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -64,7 +75,25 @@ export default function IncidentsPanel({ onSelect }) {
 
       {/* Incident list */}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {incidents.length === 0 ? (
+        {state === "loading" ? (
+          <div className="flex h-full items-center justify-center px-4 text-center text-xs text-muted" role="status">
+            Loading incidents…
+          </div>
+        ) : state === "error" && incidents.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-xs text-error" role="alert">
+            Could not load incidents.
+            <button
+              type="button"
+              onClick={() => {
+                setState("loading");
+                setAttempt((n) => n + 1);
+              }}
+              className="rounded-md border border-border px-3 py-1 text-primary hover:bg-surface-hover"
+            >
+              Retry
+            </button>
+          </div>
+        ) : incidents.length === 0 ? (
           <div className="flex h-full items-center justify-center px-4 text-center text-xs text-muted">
             No active incidents
           </div>

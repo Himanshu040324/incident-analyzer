@@ -19,12 +19,16 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 | Incidents stored in MongoDB, live "new incident" events | Yes | `alertEngine.js`, `IncidentsPanel.jsx` |
 | Optional Slack notification | Yes (set `SLACK_WEBHOOK_URL`) | `alertEngine.js` |
 | Topology-aware incident linking (cause → effect), ranked root-cause candidates with confidence and reasons, graph view | Yes; correlation with a direction, ~88% top-1 on simulator chaos runs, see [Root-cause linking](#root-cause-linking) | `causalCore.js`, `topology.json`, `RootCauseGraph.jsx` |
-| Acknowledge / resolve incidents; idle incidents auto-resolve after `INCIDENT_IDLE_CLOSE_MS` (15 min) | API only, no UI | `PATCH /api/incidents/:id`, `idleCloser.js` |
+| Acknowledge / resolve incidents; idle incidents auto-resolve after `INCIDENT_IDLE_CLOSE_MS` (15 min) | Yes: Acknowledge / Resolve buttons in the incident drawer (needs `VITE_API_KEY`); the list does not refresh until reload | `PATCH /api/incidents/:id`, `IncidentDrawer.jsx`, `idleCloser.js` |
 | Labeled dataset generator for the future ML classifier (8 scenario types, split by scenario) | Yes, see [docs/dataset.md](docs/dataset.md) | `simulator/dataset.js` |
 | MTTR trend, leaderboard, summary analytics | API only, no UI | `GET /api/analytics/*` |
 | ML incident classifier: features, rule baselines, gradient boosting, held-out evaluation | Offline precision 0.92 / recall 0.99 on synthetic held-out scenarios, see [docs/ml-evaluation.md](docs/ml-evaluation.md) | `ml/` |
 | ML detector integration: FastAPI scoring service, `DETECTOR_MODE=rule\|shadow\|ml` with timeout, circuit breaker and rule fallback, "ML confidence" and false-alarm feedback in the dashboard | Built; live shadow run shows the model **flags outages later than the rule**, so the default stays `rule`. See [docs/ml-serving.md](docs/ml-serving.md) | `ml/serving/`, `backend/src/mlClient.js`, `detectorCore.js` |
 | Simulator with a service dependency graph; chaos mode breaks one service and its callers fail because of it (press Enter, or use flags) | Yes | `simulator/` |
+
+## Measured performance
+
+On a laptop (i5-1235U, 3.9 GB for Docker), one indexer: **1,000 logs/s sustained with no loss and p50 ≈ 200 ms from send to dashboard** in the clean runs; an error burst becomes a visible incident in **~100 ms** (rule detector, p50 of 10 trials). Results vary a lot between runs on this machine and one run stalled; full tables, setup and what was *not* measured are in [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Architecture
 
@@ -231,7 +235,10 @@ Stated plainly, because they matter more than the feature list:
 - **Live events can be lost:** Redis pub/sub does not buffer, so dashboards miss events while the API is down or reconnecting.
 - **API protection is basic.** One shared `API_KEY` guards `PATCH` (required when `NODE_ENV=production`); reads are open, there are no users or roles. The rate limiter (`RATE_LIMIT_MAX` per IP per window) lives in each API process's memory, so several instances each get their own budget, and behind a proxy `TRUST_PROXY` must be set or every client shares one IP. The security headers are a small hand-written subset of what `helmet` sets. `/api/logs` cannot page past 10 000 results (an Elasticsearch limit); narrow with `from`/`to`. The dashboard has no acknowledge/resolve button, so it never sends the key.
 - **Thin test coverage outside the alert path:** the log routes, analytics routes, graph BFS, indexer and causal linker have no tests, and nothing is tested against real Kafka/ES/Mongo/Redis.
-- **Dashboard gaps:** no UI yet for acknowledging/resolving incidents, MTTR, or analytics; the header's "Connected" indicator is static.
+- **Dashboard gaps:** no UI for MTTR or analytics; the header's "Connected" indicator is static; after acknowledging/resolving, the incident list only updates on reload.
+- **The ML detector is slower than the rule at spotting an outage** (7–35 s vs 1–5 s in a synthetic probe) and was only tested on simulator data, so `DETECTOR_MODE` defaults to `rule`; see [docs/ml-serving.md](docs/ml-serving.md).
+- **Benchmarks are from one laptop and vary run to run** (one run stalled); see [docs/benchmarks.md](docs/benchmarks.md).
+- **No demo video/GIF yet.**
 
 These are the targets of [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md).
 

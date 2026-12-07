@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
-import { API_URL } from "../config";
+import { API_URL, API_KEY } from "../config";
 import RootCauseGraph from "./RootCauseGraph";
 import MlConfidence from "./MlConfidence";
 
@@ -35,6 +35,33 @@ const SEVERITY_STYLES = {
 export default function IncidentDrawer({ incident, onClose }) {
   const [detail, setDetail] = useState(null);
   const [showGraph, setShowGraph] = useState(false);
+  const [detailError, setDetailError] = useState(false);
+  const [status, setStatus] = useState(incident?.status);
+  const [acting, setActing] = useState(false);
+  const [actionError, setActionError] = useState("");
+
+  async function transition(action) {
+    setActing(true);
+    setActionError("");
+    try {
+      const res = await axios.patch(
+        `${API_URL}/api/incidents/${incident._id}`,
+        { action },
+        { headers: { "x-api-key": API_KEY } },
+      );
+      setStatus(res.data.status);
+    } catch (err) {
+      setActionError(
+        err.response?.status === 401
+          ? "Not allowed: set VITE_API_KEY"
+          : err.response?.status === 409
+            ? "Status changed elsewhere; reopen the incident"
+            : "Could not update the incident",
+      );
+    } finally {
+      setActing(false);
+    }
+  }
 
   useEffect(() => {
     if (!incident?._id) return;
@@ -47,6 +74,7 @@ export default function IncidentDrawer({ incident, onClose }) {
       })
       .catch((err) => {
         console.error("Failed to fetch incident details:", err);
+        setDetailError(true);
       });
   }, [incident]);
 
@@ -140,6 +168,25 @@ export default function IncidentDrawer({ incident, onClose }) {
               </span>
             </div>
 
+            {/* Status and lifecycle actions */}
+            <div className="mb-4 flex items-center justify-between gap-3 text-xs">
+              <span className="text-muted">
+                Status: <strong className="text-secondary">{status || "open"}</strong>
+              </span>
+              {(status || "open") === "open" && (
+                <button type="button" disabled={acting || !API_KEY} onClick={() => transition("acknowledge")} className="rounded-md border border-border px-3 py-1.5 font-medium text-primary hover:bg-surface-hover disabled:opacity-50">
+                  Acknowledge
+                </button>
+              )}
+              {status === "acknowledged" && (
+                <button type="button" disabled={acting || !API_KEY} onClick={() => transition("resolve")} className="rounded-md border border-border px-3 py-1.5 font-medium text-primary hover:bg-surface-hover disabled:opacity-50">
+                  Resolve
+                </button>
+              )}
+            </div>
+            {actionError && <p className="-mt-2 mb-3 text-[11px] text-error">{actionError}</p>}
+            {detailError && <p className="mb-3 text-[11px] text-error" role="alert">Could not load full details; showing what the list had.</p>}
+
             {/* Main incident information */}
             <section className="mb-6">
               <p className="mb-1 text-xs font-medium text-muted">Service</p>
@@ -171,7 +218,7 @@ export default function IncidentDrawer({ incident, onClose }) {
 
                 <DetailRow
                   label="Suppressed count"
-                  value={detail?.suppressedCount ?? "..."}
+                  value={detail?.suppressedCount ?? (detailError ? "unavailable" : "...")}
                 />
               </div>
             </section>

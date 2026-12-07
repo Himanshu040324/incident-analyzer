@@ -223,6 +223,8 @@ A model trained on simulator data will look great and may not generalize, and th
 2. Extend `docker-compose.yml` with all app services plus healthchecks and `depends_on` conditions. One command: `docker compose up`.
 3. Run the indexer with `--scale indexer=3` and show the partition assignment.
 
+> **Status (8b + Phase 9 partial):** `simulator/loadtest.js` (throughput, ingest-to-dashboard latency, lag, loss check, incident-time probe) and [docs/benchmarks.md](docs/benchmarks.md) with raw data. Frontend: template assets removed, loading/error states on incidents and details, acknowledge/resolve UI. **Not done:** demo GIF/video, live re-measure of root-cause accuracy (item 10), ES bulk timings, repeated clean benchmark runs, final review pass.
+
 **Step 8b: benchmark**
 1. A load-test script (extend the simulator with a `--rate` flag) to push N logs/s.
 2. Measure: sustained throughput, p50/p95 **ingest-to-dashboard latency**, consumer lag, detector latency (rule vs ML), ES bulk times.
@@ -277,7 +279,7 @@ Things found along the way that are **not done yet**. Tick them off when fixed.
 | 2 | [x] Auto-close idle incidents (done in chunk 10: `idleCloser.js`, 15 min idle, resolvedAt = last seen) | Incidents never close and absorb later bursts of the same error as "recurrences", however old. Dataset lifecycles need to be sensible | Chunk 10 |
 | 3 | [x] (done in chunk 13: 3 partitions, 3 indexers verified owning one each; detector with several instances still untested) Raise `logs.raw` to 3 partitions and test several consumers per group | Multi-partition and multi-instance behaviour is untested; the topic currently has 1 partition | Chunk 13 (Docker) |
 | 4 | [x] (chunk 13: SIGTERM -> clean exit 0 in api/indexer/detector containers) Verify graceful shutdown on SIGINT/SIGTERM | Cannot be checked on Windows; needs Linux containers | Chunk 13 |
-| 5 | [ ] Acknowledge/resolve buttons in the dashboard (with a way to supply the API key) | Only the API can ack/resolve today, so incidents stay open | Chunk 14 |
+| 5 | [x] (chunk 14: buttons in drawer, key via VITE_API_KEY; list does not refresh until reload) Acknowledge/resolve buttons in the dashboard (with a way to supply the API key) | Only the API can ack/resolve today, so incidents stay open | Chunk 14 |
 | 6 | [x] (gone when the compose recreate reset Elasticsearch; no migration) Delete or migrate the legacy `logs` Elasticsearch index (3,367 docs) | No longer searched and never expires | Chunk 13 |
 | 7 | [ ] Make the rate limiter shared (Redis) | Per-process memory: each API instance has its own budget | When running several API instances (Chunk 13+) |
 | 8 | [ ] Detector window uses processing time and groups by service, not error type | A slow consumer shifts windows; unrelated errors in one service add up | Revisit with the ML classifier (chunks 10–12) |
@@ -297,6 +299,12 @@ Things found along the way that are **not done yet**. Tick them off when fixed.
 | 22 | [ ] Compose publishes infrastructure ports with no authentication, no resource limits, no TLS | Fine for a laptop, not for production | Documented limit |
 | 23 | [ ] Docker recreate wiped old dev ES/Kafka data (no volumes for them); `logs.raw` partitions had to be raised by hand in an old volume | Surprising data loss in dev; add named volumes if retention matters | Optional |
 | 24 | [ ] Port 8000 is occupied on the dev machine by an unknown process; ML service uses 8100, Zookeeper `ruok` needed whitelisting | Environment quirks to know when debugging | Documented |
+| 25 | [ ] Benchmark results vary up to 10x between identical runs; one 2,000/s run stalled the producer and counted 200 duplicate docs | Numbers are only indicative; cause (3.9 GB Docker memory, GC?) not isolated; producer is not idempotent | Rerun on a bigger machine; enable idempotent producer |
+| 26 | [ ] `DETECTOR_MODE=ml` probe was served by the rule fallback (ML first call exceeded 300 ms in the container; model flagged nothing on cold bursts) | The ML detector time-to-incident has not been measured; container warm-up needs a startup self-test call | With items 16-17 |
+| 27 | [ ] Demo GIF/video, final review pass, live root-cause accuracy re-measure (item 10) not done | Remaining Phase 9 / 14 items | Next session |
+| 28 | [ ] Dashboard incident list doesn't refresh after acknowledge/resolve; API key bundled in frontend | UX/auth gap | Later |
+| 29 | [ ] API rate limit (300/min/IP) throttles pollers such as the probe tool | Load tools must poll slowly or raise `RATE_LIMIT_MAX` | Documented |
+| 30 | [ ] New dashboard buttons (acknowledge/resolve, feedback) and loading/error states were built and linted but never clicked in a browser; ES bulk timings and a 3-indexer benchmark not measured | UI behaviour unverified; benchmark incomplete | Next session |
 
 
 ## 5. Expected score impact
