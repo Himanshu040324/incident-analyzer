@@ -32,6 +32,9 @@ function createAlertProcessor({ redis, getCollection, notify, logger, dedupTtlSe
       count: alert.count,
       traceIds: alert.traceIds || [],
       traces: alert.traces || [],
+      // Why the ML detector flagged it (absent when the rule alone decided): probability,
+      // model version and the features that pushed the score up. Shown in the incident drawer.
+      ...(alert.ml ? { ml: alert.ml } : {}),
       linkedAt: null, // set by the link sweeper once root-cause linking has run
       status: "open",
       createdAt: new Date(),

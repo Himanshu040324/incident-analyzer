@@ -4,6 +4,8 @@ const { Kafka } = require("kafkajs");
 const { processAlert } = require("./alertEngine");
 const { createWindowCounter, createRedisWindowStore } = require("./windowCounter");
 const { createDetector } = require("./detectorCore");
+const { createMlClient } = require("./mlClient");
+const { DECISIONS_KEY } = require("./detectorDecisions");
 const { createLinkSweeper } = require("./linkSweeper");
 const { linkCausalIncidents } = require("./causalLinker");
 const { createIdleCloser, idleFilter, CLOSE_UPDATE } = require("./idleCloser");
@@ -24,7 +26,27 @@ const windowCounter = createWindowCounter({
   threshold: config.detector.errorThreshold,
 });
 
-const detector = createDetector({ windowCounter, processAlert, logger });
+// The ML service is only contacted in shadow/ml mode; in rule mode no client is built at all.
+const mlClient =
+  config.detector.mode === "rule"
+    ? null
+    : createMlClient({
+        url: config.ml.url,
+        timeoutMs: config.ml.timeoutMs,
+        featureSchemaVersion: config.ml.featureSchemaVersion,
+        failureThreshold: config.ml.breakerFailures,
+        cooldownMs: config.ml.breakerCooldownMs,
+        logger,
+      });
+
+const detector = createDetector({
+  windowCounter,
+  processAlert,
+  logger,
+  mode: config.detector.mode,
+  mlClient,
+  recordDecision: (outcome) => redisClient.hincrby(DECISIONS_KEY, outcome, 1),
+});
 
 // Root-cause linking runs a few seconds after an incident opens (see linkSweeper.js).
 const incidents = () => getDb().collection("incidents");
@@ -56,6 +78,7 @@ async function run() {
   await consumer.connect();
   await consumer.subscribe({ topic: config.kafka.topic, fromBeginning: config.kafka.detectorFromBeginning });
 
+  logger.info(`Detector mode: ${config.detector.mode}${mlClient ? ` (ML service ${config.ml.url}, timeout ${config.ml.timeoutMs} ms)` : ""}`);
   logger.info(
     `Anomaly detector watching for >${config.detector.errorThreshold} errors / ${config.detector.windowMs / 1000}s per service`,
   );

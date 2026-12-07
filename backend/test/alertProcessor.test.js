@@ -158,3 +158,14 @@ describe("processAlert", () => {
     expect(spy.mock.calls[0].slice(2)).toEqual(["EX", 300, "NX"]);
   });
 });
+
+describe("ML explanation on incidents", () => {
+  test("is stored when the alert carries one, absent otherwise", async () => {
+    const ml = { probability: 0.93, label: true, modelVersion: "v1", mode: "ml", topFeatures: [{ feature: "err_60", value: 9, normal: 1, contribution: 0.5 }] };
+    const { processAlert, collection } = setup();
+    await processAlert(alert({ ml }));
+    await processAlert(alert({ service: "other-service" }));
+    expect(collection.docs[0].ml).toEqual(ml);
+    expect("ml" in collection.docs[1]).toBe(false);
+  });
+});

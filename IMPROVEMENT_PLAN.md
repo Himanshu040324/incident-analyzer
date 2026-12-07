@@ -181,6 +181,8 @@ A model trained on simulator data will look great and may not generalize, and th
 
 > **Status (7b/7c):** Done offline (Chunk 11). `ml/` has causal streaming features (23 numeric, tests prove no future leakage, golden test shares the Node message normaliser), the current-rule and tuned-rule baselines, 14 candidate models selected on validation, and a held-out evaluation: model precision 0.917 / recall 0.992 vs current rule 0.514 / 0.993 vs tuned rule 0.907 / 0.642; PR-AUC 0.993. Ablations, unseen-scenario-type and fresh-seed checks in `docs/ml-evaluation.md`. Model saved as `ml/models/model-v1.{joblib,json}`. Not done: serving, integration, shadow mode (Chunk 12); page-level metrics.
 
+> **Status (7d):** Built and verified live in shadow mode (Chunk 12). FastAPI service `ml/serving` runs the same `features.py` as training (parity check: 17,077 test rows, max difference 0.00005, 0 decision changes); detector has `DETECTOR_MODE=rule|shadow|ml` with 300 ms timeout, circuit breaker and rule fallback; incidents store `ml` (probability, model version, top features); dashboard drawer shows "ML confidence" and False alarm / Real incident buttons (`POST /api/incidents/:id/feedback`); `GET /api/analytics/detector` shows the shadow scoreboard. **The live shadow run found that the model flags outages much later than the rule (7-35 s vs 1-5 s), so the "ML beats the rule" goal is NOT met in practice yet; default stays `rule`.** See [docs/ml-serving.md](docs/ml-serving.md) and items 16-19 below.
+
 **Step 7b: features and baseline**
 1. Features computed over a sliding window per service (these must be computable at inference time, from Redis state):
    - error count, error rate, WARN-to-ERROR ratio over 30 s, 60 s, 5 min
@@ -284,6 +286,10 @@ Things found along the way that are **not done yet**. Tick them off when fixed.
 | 13 | [x] (decided: predict per error row from causal features; windows are inputs only) Rows vs windows: labels are per row, features are windows | A window holding both kinds of rows needs a documented labeling rule | Chunk 11 (first step) |
 | 14 | [~] (fresh seed evaluated; splits still small, still synthetic) Held-out splits are small (5 scenarios per type each); dataset never compared with live simulator traffic | Per-type numbers are noisy; synthetic-only evidence | Chunk 11 (generate more seeds), Chunk 14 |
 | 15 | [ ] Dev database still holds the old heuristic links (item 1) and awaits the owner's OK to clear | See item 1 | Owner decision |
+| 16 | [ ] **Detection delay:** the model flags an outage 7-35 s after it starts; the rule needs 1-5 s (`ml/detection_delay.py`) | A page that arrives half a minute late is worse than a noisier early one. Per-row recall hid it. Retrain with a time-to-first-flag objective (or let the rule page early and the model confirm/suppress), cold-start rows and a wider range of request rates | **Deferred by owner decision (Chunk 12 close-out): do after Chunk 14, before ever enabling `DETECTOR_MODE=ml`** |
+| 17 | [ ] Training scenarios run at a lower request rate than the live simulator; model has not seen ~400 errors/min and relies on "rate vs own history", which needs a warm history | Distribution shift between dataset generator and live traffic (extends item 14) | Deferred with item 16 |
+| 18 | [ ] ML service state is in-memory, single instance; restart means cold features | Detection is worst right after a restart; no replicas possible. Options: persist/rebuild state from Kafka on start, or move features to Redis | Chunk 13+ |
+| 19 | [ ] Feedback (`feedback.verdict`) is stored but nothing retrains from it; the dashboard key is bundled in the page | Collecting labels is only useful once a retrain script reads them; real auth needed beyond a demo | Chunk 14 / later |
 
 
 ## 5. Expected score impact

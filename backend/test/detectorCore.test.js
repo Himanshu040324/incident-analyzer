@@ -95,3 +95,88 @@ test("a window-store failure propagates too", async () => {
   const detector = createDetector({ windowCounter, processAlert: jest.fn(), logger: silentLogger });
   await expect(detector.handleMessage(msg(log()))).rejects.toThrow("redis down");
 });
+
+// ---- ML modes -------------------------------------------------------------------------------
+
+describe("detector modes", () => {
+  const prediction = (label, probability = label ? 0.95 : 0.01) => ({ label, probability, modelVersion: "v1", threshold: 0.09, topFeatures: [{ feature: "err_60", value: 9, normal: 1, contribution: 0.5 }] });
+
+  function modeSetup({ mode, threshold = 2, predict, observe = jest.fn() } = {}) {
+    const processAlert = jest.fn().mockResolvedValue();
+    const recordDecision = jest.fn().mockResolvedValue();
+    const mlClient = { predict: predict ?? jest.fn().mockResolvedValue(prediction(false)), observe };
+    const windowCounter = createWindowCounter({ store: createMemoryWindowStore(), windowMs: 60000, threshold });
+    const detector = createDetector({ windowCounter, processAlert, logger: silentLogger, mode, mlClient, recordDecision });
+    return { detector, processAlert, recordDecision, mlClient };
+  }
+  const burst = async (d, n) => {
+    for (let i = 0; i < n; i++) await d.handleMessage(msg(log()));
+  };
+
+  test("rule mode never touches the ML client", async () => {
+    const { detector, mlClient, processAlert } = modeSetup({ mode: "rule" });
+    await burst(detector, 3);
+    expect(mlClient.predict).not.toHaveBeenCalled();
+    expect(mlClient.observe).not.toHaveBeenCalled();
+    expect(processAlert).toHaveBeenCalledTimes(1);
+  });
+
+  test("a non-rule mode without an ML client is a configuration error", () => {
+    const windowCounter = createWindowCounter({ store: createMemoryWindowStore(), windowMs: 60000, threshold: 1 });
+    expect(() => createDetector({ windowCounter, processAlert: jest.fn(), logger: silentLogger, mode: "ml" })).toThrow(/ML client/);
+  });
+
+  test("shadow: the rule decides, the model is only compared", async () => {
+    const { detector, processAlert, recordDecision } = modeSetup({ mode: "shadow", predict: jest.fn().mockResolvedValue(prediction(true)) });
+    await burst(detector, 3); // rule fires on the 3rd
+    expect(processAlert).toHaveBeenCalledTimes(1); // only the rule's alert; the model said "flag" on all three
+    expect(recordDecision.mock.calls.map((c) => c[0])).toEqual(["ml_only", "ml_only", "both_flag"]);
+  });
+
+  test("shadow: records all four outcomes and unavailability", async () => {
+    const predict = jest
+      .fn()
+      .mockResolvedValueOnce(prediction(false)) // rule quiet, model quiet
+      .mockResolvedValueOnce(prediction(false))
+      .mockResolvedValueOnce(prediction(false)) // rule flags, model quiet -> rule_only
+      .mockResolvedValueOnce(null); // model down
+    const { detector, recordDecision } = modeSetup({ mode: "shadow", predict });
+    await burst(detector, 4);
+    expect(recordDecision.mock.calls.map((c) => c[0])).toEqual(["both_quiet", "both_quiet", "rule_only", "ml_unavailable"]);
+  });
+
+  test("shadow: a failing scoreboard never breaks detection", async () => {
+    const { detector, processAlert, recordDecision } = modeSetup({ mode: "shadow" });
+    recordDecision.mockRejectedValue(new Error("redis down"));
+    await burst(detector, 3);
+    expect(processAlert).toHaveBeenCalledTimes(1);
+  });
+
+  test("ml: the model decides, even below the rule threshold, and its explanation rides on the alert", async () => {
+    const { detector, processAlert } = modeSetup({ mode: "ml", threshold: 100, predict: jest.fn().mockResolvedValue(prediction(true, 0.97)) });
+    await burst(detector, 1);
+    expect(processAlert).toHaveBeenCalledTimes(1);
+    expect(processAlert.mock.calls[0][0].ml).toMatchObject({ mode: "ml", probability: 0.97, modelVersion: "v1", topFeatures: [{ feature: "err_60" }] });
+  });
+
+  test("ml: a quiet model vetoes the rule", async () => {
+    const { detector, processAlert } = modeSetup({ mode: "ml", threshold: 1, predict: jest.fn().mockResolvedValue(prediction(false)) });
+    await burst(detector, 5);
+    expect(processAlert).not.toHaveBeenCalled();
+  });
+
+  test("ml: falls back to the rule when the model cannot answer", async () => {
+    const { detector, processAlert } = modeSetup({ mode: "ml", threshold: 2, predict: jest.fn().mockResolvedValue(null) });
+    await burst(detector, 3);
+    expect(processAlert).toHaveBeenCalledTimes(1);
+    expect(processAlert.mock.calls[0][0].ml).toBeUndefined();
+    expect(detector.stats.mlFallbacks).toBe(3);
+  });
+
+  test("non-error logs are handed to the client as context, not counted", async () => {
+    const { detector, mlClient } = modeSetup({ mode: "shadow" });
+    await detector.handleMessage(msg(log({ level: "INFO", timestamp: "2026-01-01T00:00:00.000Z" })));
+    expect(mlClient.observe).toHaveBeenCalledTimes(1);
+    expect(detector.stats.ignored).toBe(1);
+  });
+});

@@ -22,7 +22,7 @@ function mockCollection() {
     },
     countDocuments: async (filter) => mockDocs.filter((d) => !filter.status || d.status === filter.status).length,
     findOneAndUpdate: async (filter, update) => {
-      const d = mockDocs.find((x) => String(x._id) === String(filter._id) && x.status === filter.status);
+      const d = mockDocs.find((x) => String(x._id) === String(filter._id) && (filter.status === undefined || x.status === filter.status));
       if (!d) return null;
       Object.assign(d, update.$set);
       return { ...d };
@@ -125,6 +125,37 @@ describe("PATCH /api/incidents/:id authentication", () => {
 
   test("reads stay open without a key", async () => {
     expect((await request(app).get("/api/incidents")).status).toBe(200);
+  });
+});
+
+describe("POST /api/incidents/:id/feedback", () => {
+  const post = (id, body, key = "test-key") => {
+    const r = request(app).post(`/api/incidents/${id}/feedback`);
+    return (key ? r.set("x-api-key", key) : r).send(body);
+  };
+
+  test("401 without the key", async () => {
+    const inc = incident("open", 1);
+    mockDocs.push(inc);
+    expect((await post(inc._id, { verdict: "false_alarm" }, null)).status).toBe(401);
+    expect(inc.feedback).toBeUndefined();
+  });
+
+  test("stores the verdict and note", async () => {
+    const inc = incident("open", 1);
+    mockDocs.push(inc);
+    const res = await post(inc._id, { verdict: "false_alarm", note: "  planned deploy " });
+    expect(res.status).toBe(200);
+    expect(res.body.feedback).toMatchObject({ verdict: "false_alarm", note: "planned deploy" });
+  });
+
+  test("400 for an unknown verdict, 404 for an unknown incident", async () => {
+    const inc = incident("open", 1);
+    mockDocs.push(inc);
+    const bad = await post(inc._id, { verdict: "maybe" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.code).toBe("invalid_verdict");
+    expect((await post(new ObjectId(), { verdict: "confirmed" })).status).toBe(404);
   });
 });
 

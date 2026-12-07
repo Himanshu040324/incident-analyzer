@@ -53,3 +53,21 @@ async function recordRecurrence(collection, fingerprint, alert) {
 }
 
 module.exports = { transitionIncident, recordRecurrence, TRANSITIONS, ACTIVE_STATUSES };
+
+const VERDICTS = ["false_alarm", "confirmed"];
+
+// Analyst feedback on whether an incident was real. Stored on the incident (the training signal
+// for the next model) and can be changed later; the last verdict wins.
+// Result: { ok: true, incident } | { ok: false, code: 'invalid_verdict' | 'not_found' }
+async function recordFeedback(collection, id, verdict, note, now = new Date()) {
+  if (typeof verdict !== "string" || !VERDICTS.includes(verdict)) return { ok: false, code: "invalid_verdict" };
+  const cleanNote = typeof note === "string" ? note.trim().slice(0, 500) : "";
+  const updated = await collection.findOneAndUpdate(
+    { _id: id },
+    { $set: { feedback: { verdict, note: cleanNote, at: now } } },
+    { returnDocument: "after" },
+  );
+  return updated ? { ok: true, incident: updated } : { ok: false, code: "not_found" };
+}
+module.exports.recordFeedback = recordFeedback;
+module.exports.VERDICTS = VERDICTS;

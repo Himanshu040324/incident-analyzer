@@ -1,0 +1,110 @@
+"""Turns a stream of logs into incident predictions. No web code here, so it is unit-testable.
+
+State: one FeatureExtractor, i.e. the same code that built the training features. Logs must be
+fed in order; the scorer clamps a log that arrives earlier than the newest one seen so the
+extractor's sorted histories stay sorted (a few ms of skew between Kafka partitions is normal).
+
+Limits, on purpose: the state is in memory (a restart starts with an empty history, so the
+first minutes of rate features are cold) and a single instance owns it (do not run replicas
+behind a load balancer; see docs/ml-serving.md).
+"""
+import json
+import threading
+from pathlib import Path
+
+import joblib
+import numpy as np
+import pandas as pd
+
+from features import MSG_CAP_S, NUMERIC_FEATURES, SCHEMA_VERSION, FeatureExtractor, _parse_ms
+
+PRUNE_EVERY = 2000
+TOP_K = 3
+
+
+class SchemaMismatch(Exception):
+    pass
+
+
+class Scorer:
+    def __init__(self, model, meta: dict, lock=None):
+        if meta.get("featureSchemaVersion") != SCHEMA_VERSION:
+            raise SchemaMismatch(
+                f"model was trained on feature schema {meta.get('featureSchemaVersion')}, code is schema {SCHEMA_VERSION}"
+            )
+        if list(meta["features"]) != list(NUMERIC_FEATURES):
+            raise SchemaMismatch("model feature list differs from features.NUMERIC_FEATURES")
+        self.model = model
+        self.meta = meta
+        self.features = list(meta["features"])
+        self.threshold = float(meta["threshold"])
+        self.reference = np.array([meta["reference"][c] for c in self.features], dtype=float)
+        self.version = meta["modelVersion"]
+        self.extractor = FeatureExtractor()
+        self.lock = lock or threading.Lock()
+        self._latest = 0
+        self._since_prune = 0
+        self.stats = {"logs": 0, "scored": 0, "flagged": 0, "clamped": 0}
+
+    @classmethod
+    def load(cls, models_dir: Path, version: str = "v1"):
+        meta = json.loads((models_dir / f"model-{version}.json").read_text(encoding="utf8"))
+        return cls(joblib.load(models_dir / f"model-{version}.joblib"), meta)
+
+    def observe(self, logs: list) -> list:
+        """Feed logs in order; returns one prediction (or None for non-errors) per log."""
+        with self.lock:
+            feats = [self._update(log) for log in logs]
+            rows = [i for i, f in enumerate(feats) if f is not None]
+            out = [None] * len(logs)
+            if rows:
+                X = np.array([[feats[i][c] for c in self.features] for i in rows], dtype=float)
+                probs = self._proba(X)
+                for i, x, p in zip(rows, X, probs):
+                    out[i] = self._prediction(x, float(p))
+            return out
+
+    def _update(self, log: dict):
+        self.stats["logs"] += 1
+        t = int(round(_parse_ms(log["timestamp"])))
+        if t < self._latest:
+            self.stats["clamped"] += 1
+            log = {**log, "timestamp": _iso(self._latest)}
+        else:
+            self._latest = t
+        self._since_prune += 1
+        if self._since_prune >= PRUNE_EVERY:
+            self.extractor.prune(self._latest)
+            self._since_prune = 0
+        return self.extractor.update(log)
+
+    def _proba(self, X):
+        return self.model.predict_proba(pd.DataFrame(X, columns=self.features))[:, 1]
+
+    def _prediction(self, x, prob: float) -> dict:
+        self.stats["scored"] += 1
+        flagged = prob >= self.threshold
+        self.stats["flagged"] += int(flagged)
+        base = {"probability": round(prob, 4), "label": bool(flagged), "modelVersion": self.version, "threshold": self.threshold}
+        if not flagged:
+            return {**base, "topFeatures": []}  # nobody reads an explanation of a non-alert; save the calls
+
+        # Occlusion: put each feature back to its "normal" value and see how far the score drops.
+        # One batched call. Only features that pushed the score UP are reported.
+        variants = np.tile(x, (len(self.features), 1))
+        for j in range(len(self.features)):
+            variants[j, j] = self.reference[j]
+        drops = prob - self._proba(variants)
+        order = np.argsort(-drops)[:TOP_K]
+        top = [
+            {"feature": self.features[j], "value": round(float(x[j]), 3), "normal": round(float(self.reference[j]), 3), "contribution": round(float(drops[j]), 4)}
+            for j in order
+            if drops[j] > 1e-4
+        ]
+        return {**base, "topFeatures": top}
+
+
+def _iso(ms: int) -> str:
+    from datetime import datetime, timezone
+
+    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"

@@ -1,0 +1,76 @@
+# ML serving and detector integration (Phase 7d)
+
+## Architecture
+
+```
+Kafka logs.raw ─► detector (Node) ──► Redis window ──► rule decision (>5 errors / 60 s)
+                      │
+                      └─ every log ─► POST /predict ─► ml/serving (FastAPI, in-memory FeatureExtractor + model-v1)
+                                          │                       └─ probability, label, topFeatures
+                                          ▼
+                       DETECTOR_MODE decides what to do with the answer
+```
+
+`DETECTOR_MODE` (backend `.env`):
+
+| Mode | Who decides | What else happens |
+|---|---|---|
+| `rule` (default) | the threshold rule | The ML service is never called. |
+| `shadow` | the threshold rule | Each error is also scored. Rule vs model is counted in Redis (`detector:decisions`, read by `GET /api/analytics/detector`) and disagreements are logged. The alert carries the model's explanation. |
+| `ml` | the model | If the service is down, slow, returns a malformed reply or the feature schema differs, the rule decides for that log. |
+
+## Why FastAPI and not ONNX
+
+The 23 features come from a stateful stream (per-service histories over 30 s to 1 h, per-trace and system-wide counts), not from the Redis window the detector already keeps. Re-implementing that in Node would create a second copy of the feature code that can drift from training. The service runs the *same* `features.py` that built the training data, so training and serving cannot disagree about a feature. The cost: a second runtime, and state inside the service (below). The ONNX route would still need the Node port of the features, so it removes one hop but not the harder problem.
+
+## Contract
+
+`POST /predict` `{"featureSchemaVersion": 1, "logs": [{service, level, message, timestamp, traceId}, …]}` → `{"modelVersion", "predictions": [null | {probability, label, threshold, modelVersion, topFeatures}, …]}`, one entry per log, `null` for non-errors.
+
+- **All levels are sent.** The features need traffic and WARN counts. The detector buffers non-error logs (max 500) and sends them with the next error, so there is about one request per error, not per log.
+- **Schema safety:** the service refuses to start if the model's `featureSchemaVersion` or feature list differs from `features.py`; a caller that sends a different `featureSchemaVersion` gets HTTP 409, which the detector treats as "model unavailable" and logs as an error.
+- **`topFeatures`** (only for flagged errors): for each feature, put it back to its "normal" value (median over non-incident training rows, stored in `model-v1.json`) and see how far the probability drops; the three biggest drops are reported. This is a what-if explanation of one prediction, not a causal claim.
+- **Failure handling in the detector:** timeout `ML_TIMEOUT_MS` (300), circuit breaker after `ML_BREAKER_FAILURES` (3) consecutive failures for `ML_BREAKER_COOLDOWN_MS` (10 s). While open the service isn't called at all.
+
+## Running it
+
+```
+cd ml
+.venv/Scripts/python -m uvicorn serving.app:app --host 127.0.0.1 --port 8100
+# backend/.env: DETECTOR_MODE=shadow  ML_SERVICE_URL=http://127.0.0.1:8100
+```
+
+Use `127.0.0.1`, not `localhost`: on the development machine `localhost` resolved to IPv6 first and cost ~200 ms per request, more than the whole timeout budget. (First live shadow run: the breaker opened because of exactly that. Warm latency with `127.0.0.1` is about 10 ms.)
+
+`python check_parity.py` replays a dataset split through the HTTP path and compares with the offline pipeline: 40 test scenarios, 17,077 error rows, max probability difference 0.00005 (rounding), 0 decisions changed.
+
+## Limits you should know about
+
+1. **State lives in memory in one process.** A restart forgets all history, so the rate features are cold again (see the detection-delay table: cold start is the worst case). Do not run replicas behind a load balancer; each would see a fraction of the stream.
+2. **Out-of-order logs** (a few ms of skew between Kafka partitions) are clamped to the newest timestamp seen. With a single partition (today) this never triggers.
+3. **A failed request drops the buffered context logs.** Features for the next few minutes are then slightly off.
+4. **Feedback is collected, not used.** "False alarm" / "Real incident" are stored on the incident (`feedback`); nothing retrains from them yet.
+5. **The dashboard API key is bundled into the page** (`VITE_API_KEY`). It keeps casual callers out; it is not user authentication.
+
+## What the first live shadow run showed (read this before enabling `ml`)
+
+Run: simulator with chaos on `payment-service` (40 s, 150 ms between requests), detector in `shadow`, model v1.
+
+| | Count |
+|---|---|
+| Errors seen | 657 |
+| Both flag | 197 |
+| Rule only | 427 |
+| Model only | 0 |
+| Model unavailable | 6 (start-up) |
+
+The rule flags 95 % of the errors; the model flags 30 %. The model is not "more precise here": most of the chaos errors it declined to flag were real, because the model **detects an outage much later than the rule**. `ml/detection_delay.py` isolates this (healthy traffic, then every request fails for 40 s):
+
+| Warm-up | Requests/s | Model flags after | Rule flags after |
+|---|---|---|---|
+| 60 s | 1.0 | 33 s | 5 s |
+| 60 s | 6.7 | 35 s | 0.8 s |
+| 300 s | 1.0 | 17 s | 5 s |
+| 300 s | 6.7 | 7 s | 0.8 s |
+
+Two causes, both visible in the features: the "rate vs the service's own history" signal needs history to be meaningful (the baseline includes the outage itself within a minute), and the training scenarios have a lower request rate than the live simulator, so the model has not seen 400 errors a minute. The per-row recall of 0.99 in `docs/ml-evaluation.md` counts every row of a burst, so it hides that the *first* flagged row comes late. **Not fixed in this chunk.** Until it is (follow-up items 16–17 in the plan), keep `DETECTOR_MODE=rule`, or use `shadow` only to gather data; `ml` mode would delay real pages.

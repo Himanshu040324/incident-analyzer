@@ -23,6 +23,12 @@ function num(name, fallback) {
   return n;
 }
 
+function oneOf(name, fallback, allowed) {
+  const v = str(name, fallback);
+  if (!allowed.includes(v)) throw new Error(`Environment variable ${name} must be one of ${allowed.join("|")}, got "${v}"`);
+  return v;
+}
+
 function apiKey() {
   const key = process.env.API_KEY || null;
   if (!key && process.env.NODE_ENV === "production") {
@@ -111,9 +117,21 @@ const config = Object.freeze({
   },
 
   detector: {
+    // rule: the threshold rule decides.  shadow: the rule decides, the ML model is scored and
+    // compared.  ml: the model decides, and the rule takes over whenever the model is unavailable.
+    mode: oneOf("DETECTOR_MODE", "rule", ["rule", "shadow", "ml"]),
     windowMs: num("WINDOW_MS", 60000),
     errorThreshold: num("ERROR_THRESHOLD", 5),
     dedupTtlSeconds: num("DEDUP_TTL_SECONDS", 300),
+  },
+
+  ml: {
+    url: str("ML_SERVICE_URL", "http://127.0.0.1:8100"),
+    timeoutMs: num("ML_TIMEOUT_MS", 300),
+    // After this many consecutive failures stop calling the service for cooldownMs (use the rule).
+    breakerFailures: num("ML_BREAKER_FAILURES", 3),
+    breakerCooldownMs: num("ML_BREAKER_COOLDOWN_MS", 10000),
+    featureSchemaVersion: num("ML_FEATURE_SCHEMA_VERSION", 1),
   },
 
   // Optional: alerts are skipped (with a debug log) when unset.

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import axios from "axios";
 import { API_URL } from "../config";
 import RootCauseGraph from "./RootCauseGraph";
+import MlConfidence from "./MlConfidence";
 
 const SEVERITY_STYLES = {
   CRITICAL: {
@@ -174,6 +175,8 @@ export default function IncidentDrawer({ incident, onClose }) {
                 />
               </div>
             </section>
+
+            <MlConfidence incident={incident} detail={detail} />
 
             {/* Trace IDs */}
             <section className="mt-6 border-t border-border-subtle pt-4">

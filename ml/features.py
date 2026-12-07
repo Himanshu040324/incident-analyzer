@@ -92,6 +92,9 @@ class _Series:
     def add(self, t: int):
         self.t.append(t)
 
+    def drop_before(self, t: int):
+        del self.t[: bisect_left(self.t, t)]
+
     def count(self, lo: int, hi: int) -> int:
         """Events with lo <= t <= hi."""
         return bisect_right(self.t, hi) - bisect_left(self.t, lo)
@@ -148,6 +151,31 @@ class FeatureExtractor:
             self.trace_errors[trace].append((t, service))
 
         return self._features(service, level, norm, t, trace)
+
+    def prune(self, now: int):
+        """Forget history no feature can still see, so a long-running service doesn't grow forever.
+
+        Every feature looks back at most MSG_CAP_S (BASELINE_S is shorter), and a message last
+        seen earlier than that is reported as MSG_CAP_S anyway, so this never changes a value.
+        """
+        cutoff = now - MSG_CAP_S * 1000
+        for group in (self.err, self.warn, self.total, self.crit, self.msg):
+            for key in list(group):
+                group[key].drop_before(cutoff)
+                if not group[key].t:
+                    del group[key]
+        self.all_err.drop_before(cutoff)
+        for service in list(self.msg_times):
+            times = self.msg_times[service]
+            i = bisect_left(times, cutoff)
+            del times[:i]
+            del self.msg_names[service][:i]
+            del self.err_by_service_time[service][: bisect_left(self.err_by_service_time[service], cutoff)]
+            if not times:
+                del self.msg_times[service], self.msg_names[service], self.err_by_service_time[service]
+        for trace in list(self.trace_errors):
+            if self.trace_errors[trace][-1][0] < cutoff:
+                del self.trace_errors[trace]
 
     def _features(self, service, level, norm, t, trace) -> dict:
         f = {"level_critical": 1.0 if level == "CRITICAL" else 0.0}

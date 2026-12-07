@@ -200,6 +200,9 @@ def main():
                 "thresholdPolicy": f"highest validation recall with precision >= {mp}",
                 "trainedOn": {"seed": manifest.get("seed"), "perType": manifest.get("perType"), "scenarios": int(train["scenarioId"].nunique()), "rows": int(len(train))},
                 "testMetrics": results["test"]["model_at_precision_target"],
+                # "normal" value of each feature (median over non-incident training rows); the serving
+                # layer swaps a feature for this to see how much it pushed the score up.
+                "reference": {c: float(train.loc[~train["label"].astype(bool), c].median()) for c in cols},
             },
             indent=2,
         ),

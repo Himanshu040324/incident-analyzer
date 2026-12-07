@@ -1,0 +1,73 @@
+"""HTTP wrapper around Scorer.   uvicorn serving.app:app --port 8000   (run from ml/)
+
+POST /predict  {"featureSchemaVersion": 1, "logs": [ {service, level, message, timestamp, traceId}, ... ]}
+               -> {"modelVersion", "predictions": [null | {probability, label, topFeatures, ...}, ...]}
+               One entry per log, null for non-errors. Send every log (INFO/WARN too): the
+               features need the traffic and warning counts, not only the errors.
+GET  /healthz  liveness + model identity.        GET /stats  counters.
+"""
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from threadpoolctl import threadpool_limits
+from pydantic import BaseModel, Field
+
+from features import SCHEMA_VERSION
+from serving.scorer import Scorer
+
+MAX_BATCH = 1000
+
+
+class Log(BaseModel):
+    service: str
+    level: str
+    timestamp: str
+    message: str | None = None
+    traceId: str | None = None
+
+
+class PredictRequest(BaseModel):
+    featureSchemaVersion: int | None = None
+    logs: list[Log] = Field(max_length=MAX_BATCH)
+
+
+def create_app(scorer: Scorer | None = None) -> FastAPI:
+    # One request scores a handful of rows; spinning up every core for that is 4x slower than one thread.
+    threadpool_limits(1)
+    state = {"scorer": scorer}
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        get_scorer()  # fail at startup, not on the first request, if the model and code disagree
+        yield
+
+    app = FastAPI(title="incident-ml", docs_url=None, redoc_url=None, lifespan=lifespan)
+
+    def get_scorer() -> Scorer:
+        if state["scorer"] is None:
+            models = Path(os.environ.get("MODEL_DIR", Path(__file__).resolve().parent.parent / "models"))
+            state["scorer"] = Scorer.load(models, os.environ.get("MODEL_VERSION", "v1"))
+        return state["scorer"]
+
+    @app.get("/healthz")
+    def healthz():
+        s = get_scorer()
+        return {"status": "ok", "modelVersion": s.version, "featureSchemaVersion": SCHEMA_VERSION, "threshold": s.threshold}
+
+    @app.get("/stats")
+    def stats():
+        return get_scorer().stats
+
+    @app.post("/predict")
+    def predict(req: PredictRequest):
+        if req.featureSchemaVersion is not None and req.featureSchemaVersion != SCHEMA_VERSION:
+            raise HTTPException(409, f"feature schema mismatch: service is {SCHEMA_VERSION}, caller sent {req.featureSchemaVersion}")
+        s = get_scorer()
+        return {"modelVersion": s.version, "predictions": s.observe([l.model_dump() for l in req.logs])}
+
+    return app
+
+
+app = create_app()

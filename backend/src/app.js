@@ -21,7 +21,7 @@ function createApp({ checks = {}, rateLimiter } = {}) {
   app.use(
     cors({
       origin: config.api.corsOrigin,
-      methods: ["GET", "PATCH", "OPTIONS"],
+      methods: ["GET", "POST", "PATCH", "OPTIONS"],
       allowedHeaders: ["Content-Type", "x-api-key"],
       exposedHeaders: ["X-Total-Count", "X-Page", "X-Limit"],
     }),

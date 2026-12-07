@@ -3,7 +3,8 @@ const logger = require("../logger");
 const { ObjectId } = require("mongodb");
 const { getDb } = require("../config/mongo");
 const { validateObjectId } = require("../middleware/validateObjectId");
-const { transitionIncident } = require("../incidentLifecycle");
+const { transitionIncident, recordFeedback } = require("../incidentLifecycle");
+const { readDecisions } = require("../detectorDecisions");
 const redisClient = require("../config/redis");
 const config = require("../config/env");
 const topology = require("../config/topology");
@@ -64,6 +65,32 @@ router.patch("/incidents/:id", requireApiKey(config.api.apiKey), validateObjectI
         code: "conflict",
       });
   }
+});
+
+// POST /api/incidents/:id/feedback   body: { "verdict": "false_alarm" | "confirmed", "note"?: string }
+//   header: x-api-key. Stores the analyst's verdict on the incident (training signal for retraining).
+router.post("/incidents/:id/feedback", requireApiKey(config.api.apiKey), validateObjectId(), async (req, res) => {
+  const result = await recordFeedback(getDb().collection("incidents"), req.objectId, req.body?.verdict, req.body?.note);
+  if (result.ok) return res.json(result.incident);
+  if (result.code === "not_found") return res.status(404).json({ error: "Not found", code: "not_found" });
+  return res.status(400).json({ error: 'verdict must be "false_alarm" or "confirmed"', code: "invalid_verdict" });
+});
+
+// GET /api/analytics/detector -> which detector is live, the shadow-mode scoreboard (rule vs model
+// agreement) and how analysts judged the incidents so far.
+router.get("/analytics/detector", async (req, res) => {
+  const [decisions, feedback] = await Promise.all([
+    readDecisions(redisClient),
+    getDb()
+      .collection("incidents")
+      .aggregate([{ $match: { feedback: { $exists: true } } }, { $group: { _id: "$feedback.verdict", n: { $sum: 1 } } }])
+      .toArray(),
+  ]);
+  res.json({
+    mode: config.detector.mode,
+    decisions,
+    feedback: { false_alarm: 0, confirmed: 0, ...Object.fromEntries(feedback.map((f) => [f._id, f.n])) },
+  });
 });
 
 // GET /api/analytics/mttr-trend

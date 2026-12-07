@@ -44,5 +44,30 @@
     "fp": 665,
     "fn": 62,
     "tn": 9008
+  },
+  "reference": {
+    "level_critical": 0.0,
+    "err_30": 7.0,
+    "err_60": 12.0,
+    "err_300": 37.0,
+    "err_rate_30": 0.1875,
+    "err_rate_60": 0.15873015873015872,
+    "err_rate_300": 0.14634146341463414,
+    "warn_to_err_30": 0.5,
+    "warn_to_err_60": 0.6666666666666666,
+    "warn_to_err_300": 0.8,
+    "err_prev_60": 7.0,
+    "rate_change_60": 0.2222222222222222,
+    "sys_err_services_60": 5.0,
+    "sys_err_share_60": 0.4166666666666667,
+    "trace_err_services": 1.0,
+    "trace_err_count": 1.0,
+    "distinct_msgs_300": 4.0,
+    "msg_count_300": 8.0,
+    "msg_share_300": 0.4154929577464789,
+    "secs_since_msg": 9.914,
+    "crit_frac_60": 0.0,
+    "base_rate_per_min": 11.0,
+    "rate_vs_base": 0.9784572952565356
   }
 }

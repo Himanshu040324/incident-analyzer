@@ -22,7 +22,8 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 | Acknowledge / resolve incidents; idle incidents auto-resolve after `INCIDENT_IDLE_CLOSE_MS` (15 min) | API only, no UI | `PATCH /api/incidents/:id`, `idleCloser.js` |
 | Labeled dataset generator for the future ML classifier (8 scenario types, split by scenario) | Yes, see [docs/dataset.md](docs/dataset.md) | `simulator/dataset.js` |
 | MTTR trend, leaderboard, summary analytics | API only, no UI | `GET /api/analytics/*` |
-| ML incident classifier (offline): features, rule baselines, gradient boosting, held-out evaluation; **not wired into the detector yet** | Offline only; precision 0.92 / recall 0.99 on synthetic held-out scenarios, see [docs/ml-evaluation.md](docs/ml-evaluation.md) | `ml/` |
+| ML incident classifier: features, rule baselines, gradient boosting, held-out evaluation | Offline precision 0.92 / recall 0.99 on synthetic held-out scenarios, see [docs/ml-evaluation.md](docs/ml-evaluation.md) | `ml/` |
+| ML detector integration: FastAPI scoring service, `DETECTOR_MODE=rule\|shadow\|ml` with timeout, circuit breaker and rule fallback, "ML confidence" and false-alarm feedback in the dashboard | Built; live shadow run shows the model **flags outages later than the rule**, so the default stays `rule`. See [docs/ml-serving.md](docs/ml-serving.md) | `ml/serving/`, `backend/src/mlClient.js`, `detectorCore.js` |
 | Simulator with a service dependency graph; chaos mode breaks one service and its callers fail because of it (press Enter, or use flags) | Yes | `simulator/` |
 
 ## Architecture
@@ -192,6 +193,8 @@ All backend settings are read once in [`backend/src/config/env.js`](backend/src/
 | GET | `/api/incidents/:id` | Includes suppressed-alert count from Redis |
 | GET | `/api/incidents/:id/graph` | Linked incidents (BFS over `incident_links`) |
 | PATCH | `/api/incidents/:id` | `{"action": "acknowledge" \| "resolve"}`, header `x-api-key`. Atomic; 401 bad/missing key, 400 bad id/action/JSON, 404 unknown, 409 illegal transition |
+| POST | `/api/incidents/:id/feedback` | `{"verdict": "false_alarm" \| "confirmed", "note"?}`, header `x-api-key`. Stores the analyst's verdict on the incident (future training labels) |
+| GET | `/api/analytics/detector` | Active `DETECTOR_MODE`, shadow scoreboard (rule vs model agreement) and feedback counts |
 | GET | `/api/analytics/summary` | Today's incidents, avg MTTR, duplicates suppressed in the last 24 h (hourly counters, no key scan), services seen. Cached `SUMMARY_CACHE_MS` (5 s) |
 | GET | `/api/analytics/mttr-trend` | 7-day MTTR per service per day |
 | GET | `/api/analytics/leaderboard` | Incident count per service, 7 days |
