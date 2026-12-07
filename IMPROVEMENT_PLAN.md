@@ -172,6 +172,8 @@ an **ML classifier that decides whether an incoming log is a real incident-worth
 
 A model trained on simulator data will look great and may not generalize, and that is a property of synthetic data, not a flaw to hide. The plan below makes the evaluation honest: compare to the rule baseline, test on **held-out scenarios the model never saw**, and document the gap.
 
+> **Status (7a):** Done. `simulator/scenarios.js` + `simulator/dataset.js` generate 8 labeled scenario types (4 incident, 4 noise), split by scenario (60/20/20, stratified): seed 1 gives 192 scenarios, 414k logs, 76k labeled rows. Labels come from the origin of each error and never go through the production topic. The current rule scores precision 0.51 / recall 0.99 on the test split, so there is something to improve. Documented in `docs/dataset.md`. Not done: windows-vs-rows labeling rule and the formal baseline (7b).
+
 **Step 7a: ground truth and dataset**
 1. Extend the simulator: every log carries a hidden `label` (`incident` / `noise`) and `scenarioId`. Do **not** send the label through the production topic; write labeled data to a separate file or topic (`logs.labeled`) used only for training and evaluation.
 2. Add **more scenario variety** so the model has to learn something real: slow-burn degradations, bursts that stop on their own, single-service failures, cascading failures, noisy-but-harmless services (high error rate that is normal for them), and deploy-time error spikes.
@@ -258,6 +260,23 @@ A model trained on simulator data will look great and may not generalize, and th
 - If time is short, the **minimum set that moves the score most is chunks 1, 2, 3, 7, 8, 10–12** (truthful README, tests, correctness, defensible root cause, ML).
 
 ---
+
+## 4b. Open items to resolve (carried over from chunks 1–9)
+
+Things found along the way that are **not done yet**. Tick them off when fixed.
+
+| # | Item | Why it matters | Planned in |
+|---|------|----------------|------------|
+| 1 | [ ] Clear old heuristic links (`incident_links`, old `incidents`) from the dev Mongo database | Old links merge unrelated incidents, so root-cause graphs look wrong and confidence is low. Needs the owner's OK before deleting | Start of chunk 10 |
+| 2 | [x] Auto-close idle incidents (done in chunk 10: `idleCloser.js`, 15 min idle, resolvedAt = last seen) | Incidents never close and absorb later bursts of the same error as "recurrences", however old. Dataset lifecycles need to be sensible | Chunk 10 |
+| 3 | [ ] Raise `logs.raw` to 3 partitions and test several consumers per group | Multi-partition and multi-instance behaviour is untested; the topic currently has 1 partition | Chunk 13 (Docker) |
+| 4 | [ ] Verify graceful shutdown on SIGINT/SIGTERM | Cannot be checked on Windows; needs Linux containers | Chunk 13 |
+| 5 | [ ] Acknowledge/resolve buttons in the dashboard (with a way to supply the API key) | Only the API can ack/resolve today, so incidents stay open | Chunk 14 |
+| 6 | [ ] Delete or migrate the legacy `logs` Elasticsearch index (3,367 docs) | No longer searched and never expires | Chunk 13 |
+| 7 | [ ] Make the rate limiter shared (Redis) | Per-process memory: each API instance has its own budget | When running several API instances (Chunk 13+) |
+| 8 | [ ] Detector window uses processing time and groups by service, not error type | A slow consumer shifts windows; unrelated errors in one service add up | Revisit with the ML classifier (chunks 10–12) |
+| 9 | [ ] Replace hand-written validation, headers and limiter with `zod`, `helmet`, `express-rate-limit` (optional) | Cosmetic; current code is tested | Chunk 14, optional |
+| 10 | [ ] Re-measure root-cause accuracy on live (Kafka/ES) runs, not just the offline harness | The 88.5% figure is simulator-only | Chunk 14 (benchmarks) |
 
 ## 5. Expected score impact
 

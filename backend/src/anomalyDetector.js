@@ -6,6 +6,7 @@ const { createWindowCounter, createRedisWindowStore } = require("./windowCounter
 const { createDetector } = require("./detectorCore");
 const { createLinkSweeper } = require("./linkSweeper");
 const { linkCausalIncidents } = require("./causalLinker");
+const { createIdleCloser, idleFilter, CLOSE_UPDATE } = require("./idleCloser");
 const { getDb } = require("./config/mongo");
 const { esClient } = require("./config/elasticsearch");
 const { connectMongo, closeMongo } = require("./config/mongo");
@@ -40,9 +41,18 @@ const sweeper = createLinkSweeper({
   logger,
 });
 
+// Incidents with no activity for INCIDENT_IDLE_CLOSE_MS are resolved automatically.
+const idleCloser = createIdleCloser({
+  close: async (cutoff) => (await incidents().updateMany(idleFilter(cutoff), CLOSE_UPDATE)).modifiedCount,
+  idleMs: config.incidents.idleCloseMs,
+  intervalMs: config.incidents.idleSweepIntervalMs,
+  logger,
+});
+
 async function run() {
   await connectMongo();
   sweeper.start();
+  idleCloser.start();
   await consumer.connect();
   await consumer.subscribe({ topic: config.kafka.topic, fromBeginning: config.kafka.detectorFromBeginning });
 
@@ -59,6 +69,7 @@ async function run() {
 async function stop() {
   await consumer.disconnect();
   await sweeper.stop();
+  await idleCloser.stop();
   await esClient.close();
   await closeMongo();
   await redisClient.quit();

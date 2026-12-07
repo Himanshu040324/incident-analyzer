@@ -103,6 +103,13 @@ const config = Object.freeze({
     graphMaxNodes: num("CAUSAL_GRAPH_MAX_NODES", 50),
   },
 
+  incidents: {
+    // An open/acknowledged incident with no new errors for this long is resolved automatically.
+    // Keep it above DEDUP_TTL_SECONDS so a still-suppressed alert can't hit a just-closed incident.
+    idleCloseMs: num("INCIDENT_IDLE_CLOSE_MS", 900000),
+    idleSweepIntervalMs: num("INCIDENT_IDLE_SWEEP_MS", 60000),
+  },
+
   detector: {
     windowMs: num("WINDOW_MS", 60000),
     errorThreshold: num("ERROR_THRESHOLD", 5),

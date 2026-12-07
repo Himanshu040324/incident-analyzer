@@ -13,6 +13,8 @@ const INDEX_SPECS = {
     { key: { createdAt: -1 } },
     // analytics mttr-trend / summary: { status: "resolved", firstSeenAt: >= x }
     { key: { status: 1, firstSeenAt: -1 } },
+    // idle closer: { status: {$in: active}, lastSeenAt < cutoff }
+    { key: { status: 1, lastSeenAt: 1 } },
     // link sweeper: { linkedAt: null, createdAt <= cutoff } sorted by createdAt
     { key: { linkedAt: 1, createdAt: 1 } },
   ],

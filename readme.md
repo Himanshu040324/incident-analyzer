@@ -19,7 +19,8 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 | Incidents stored in MongoDB, live "new incident" events | Yes | `alertEngine.js`, `IncidentsPanel.jsx` |
 | Optional Slack notification | Yes (set `SLACK_WEBHOOK_URL`) | `alertEngine.js` |
 | Topology-aware incident linking (cause → effect), ranked root-cause candidates with confidence and reasons, graph view | Yes; correlation with a direction, ~88% top-1 on simulator chaos runs, see [Root-cause linking](#root-cause-linking) | `causalCore.js`, `topology.json`, `RootCauseGraph.jsx` |
-| Acknowledge / resolve incidents | API only, no UI | `PATCH /api/incidents/:id` |
+| Acknowledge / resolve incidents; idle incidents auto-resolve after `INCIDENT_IDLE_CLOSE_MS` (15 min) | API only, no UI | `PATCH /api/incidents/:id`, `idleCloser.js` |
+| Labeled dataset generator for the future ML classifier (8 scenario types, split by scenario) | Yes, see [docs/dataset.md](docs/dataset.md) | `simulator/dataset.js` |
 | MTTR trend, leaderboard, summary analytics | API only, no UI | `GET /api/analytics/*` |
 | Simulator with a service dependency graph; chaos mode breaks one service and its callers fail because of it (press Enter, or use flags) | Yes | `simulator/` |
 
@@ -202,7 +203,6 @@ Stated plainly, because they matter more than the feature list:
 
 - **Root-cause links are correlation, not proof** (see [Root-cause linking](#root-cause-linking)). Coincidental baseline errors that happen to occur in dependency order on one trace can produce a link. Services not in `topology.json` are never linked, and the topology is hand-maintained.
 - **Ranking is hand-weighted and noise-sensitive.** Weights and thresholds were not learned from real incidents, and a routine error burst in a dependency can still be ranked above the real cause (most of the ~12% misses). Accuracy was measured on simulator traffic only. See [docs/root-cause.md](docs/root-cause.md).
-- **Incidents never close by themselves.** A recurrence is attached to any still-open incident with the same fingerprint, however old, so an incident nobody resolves absorbs later bursts of the same error. There is no UI to acknowledge or resolve yet.
 - **Links appear a few seconds after an incident opens** (the link delay plus a sweep tick), not instantly.
 - **Links created by the old heuristic** (before topology-aware linking) are not removed from an existing database; they can connect incidents that were never related.
 - **The detector is a fixed threshold** (default: more than 5 errors per service per 60 s) with in-memory state; it resets on restart.
