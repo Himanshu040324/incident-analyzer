@@ -284,7 +284,7 @@ Things found along the way that are **not done yet**. Tick them off when fixed.
 | 7 | [ ] Make the rate limiter shared (Redis) | Per-process memory: each API instance has its own budget | When running several API instances (Chunk 13+) |
 | 8 | [ ] Detector window uses processing time and groups by service, not error type | A slow consumer shifts windows; unrelated errors in one service add up | Revisit with the ML classifier (chunks 10–12) |
 | 9 | [ ] Replace hand-written validation, headers and limiter with `zod`, `helmet`, `express-rate-limit` (optional) | Cosmetic; current code is tested | Chunk 14, optional |
-| 10 | [ ] Re-measure root-cause accuracy on live (Kafka/ES) runs, not just the offline harness | The 88.5% figure is simulator-only | Chunk 14 (benchmarks) |
+| 10 | [~] (chunk 15: live 6/7 with quiet gaps, 3/8 when outages overlap; only 7 runs; see docs/root-cause.md) Re-measure root-cause accuracy on live (Kafka/ES) runs, not just the offline harness | The 88.5% figure is simulator-only | Chunk 14 (benchmarks) |
 | 11 | [~] (per-type results reported in docs/ml-evaluation.md; label noise remains) Early slow-burn rows are labeled `incident` but look like background noise | Label noise at the edges of slow-burn scenarios caps achievable accuracy; report per-type results | Chunk 11 (evaluation) |
 | 12 | [x] (ablation: text features add nothing, shortcut not learned) `deploy_spike` messages (half of them) never occur in incident scenarios | A text feature can learn "deploy wording = noise" as a shortcut; report results with and without message features | Chunk 11 |
 | 13 | [x] (decided: predict per error row from causal features; windows are inputs only) Rows vs windows: labels are per row, features are windows | A window holding both kinds of rows needs a documented labeling rule | Chunk 11 (first step) |
@@ -305,7 +305,67 @@ Things found along the way that are **not done yet**. Tick them off when fixed.
 | 28 | [ ] Dashboard incident list doesn't refresh after acknowledge/resolve; API key bundled in frontend | UX/auth gap | Later |
 | 29 | [ ] API rate limit (300/min/IP) throttles pollers such as the probe tool | Load tools must poll slowly or raise `RATE_LIMIT_MAX` | Documented |
 | 30 | [ ] New dashboard buttons (acknowledge/resolve, feedback) and loading/error states were built and linted but never clicked in a browser; ES bulk timings and a 3-indexer benchmark not measured | UI behaviour unverified; benchmark incomplete | Next session |
+| 31 | [ ] Overlapping outages (a second failure within the 60 s linking window) mix into one graph and wreck the ranking (live 3/8) | The realistic hard case is unsolved; needs an incident-grouping step before ranking | Future |
+| 32 | [ ] Live root-cause check is only 7 runs | No usable confidence interval; rerun with 50+ runs | Future |
 
+
+---
+
+## 4c. Closing plan: chunks 15–18 (FROZEN 2026-12-08)
+
+Scope is fixed: no new features beyond what is listed here. Order: 15 → 16a → 16b + 17 (one Docker session) → 18.
+Each chunk ends green (lint + tests) and with one commit. Docker is needed only where marked.
+
+### Chunk 15: commit the live root-cause work  *(XS, no Docker)*
+1. `npm run lint` in `backend/` and fix anything it reports in `scripts/liveRootCause.js`.
+2. Add `"eval:root-cause:live": "node scripts/liveRootCause.js"` to `backend/package.json`.
+3. README: one sentence in the feature table/limitations: live check 6/7 with quiet gaps, 3/8 when outages overlap, link to `docs/root-cause.md`.
+4. Commit (`IMPROVEMENT_PLAN.md`, `docs/root-cause.md`, `liveRootCause.js`, `package.json`, `readme.md`).
+- **Done when:** lint and `npm test` pass and the commit exists.
+
+### Chunk 16a: ML detection delay, offline  *(L, no Docker; items 16, 17)*
+1. **Measure first.** Turn `ml/detection_delay.py` into a reusable metric (`ml/ttff.py`):
+   - *Synthetic grid:* warm-up {0, 10, 60, 300 s} × request rate {1, 7, 20 req/s} × error rate {100%, 30%}.
+   - *Scenario TTFF:* for every incident scenario in val/test, the seconds from the event start to the first flagged row (or "missed").
+   - *False-page rate:* the share of noise scenarios with at least one flag.
+   - Record the v1 model and the rule on all three. That is the baseline table.
+2. **Data.** Extend `simulator/scenarios.js` / `dataset.js`:
+   - Per-scenario `intervalMs` drawn from a wide range (about 50–800 ms, so up to the live ~400 errors/min).
+   - **Cold-start** scenarios: the event starts 0–30 s after the service's first log (the `durationMs ≥ 420 s` warm-up rule gets a cold-start exception).
+   - Regenerate with the same scenario-level splits (seed 1, plus seed 2 for the fresh-seed check).
+3. **Features** (`features.py`, `SCHEMA_VERSION` bump): add short-window absolute features that work without history (error count and error share over 5 s and 10 s, seconds since the service's first log, a "history is cold" flag). Keep the no-future-leakage tests; add tests for the new features. Re-run the Node/Python normaliser golden test.
+4. **Training** (`train.py`): weight the first N seconds of every incident's rows up, and select model + threshold on validation by **TTFF p95 subject to a false-page-rate and row-precision cap**, not by row precision alone. Save as `model-v2` (v1 kept for comparison).
+5. **Report:** `docs/ml-evaluation.md` gets a v1 vs v2 vs rule table: TTFF median/p95 on the grid and on test scenarios, false-page rate, row precision/recall.
+- **Success (decided now, not after seeing results):** on the test split and grid, v2's TTFF median ≤ rule + 3 s and p95 ≤ 10 s, with a false-page rate on noise scenarios at most half the rule's, and row precision ≥ 0.85.
+- **Stop rule:** at most 2 retrain iterations after the first v2. If it misses the bar, keep v1 serving, write the measured limit into `docs/ml-evaluation.md` and the README, and go on to 16b anyway (warm-up and the live measurement are worth having).
+
+### Chunk 16b: ML serving warm-up + live shadow re-run  *(M, **Docker ON**; item 26)*
+1. ML service: in `lifespan`, score a synthetic batch through a **throwaway** scorer state (no leak into real per-service state), then mark ready. `/healthz` returns 503 until the warm-up is done, so compose `depends_on: service_healthy` holds the detector back.
+2. Detector: one warm-up `/predict` call at startup (not counted, not acted on), logged with its latency.
+3. Tests: Python, warm-up does not change live state; Node, the startup call failing does not stop the detector.
+4. Serve v2 if 16a passed, else v1. Rebuild `ml` + `detector`.
+5. Live run, `DETECTOR_MODE=shadow`: break each breakable service (simulator chaos) at least 5 times; record rule vs ML time-to-first-flag, ML timeout/fallback count, first-call latency. Then a short `DETECTOR_MODE=ml` run to confirm incidents are opened by ML, not by the fallback.
+6. `docs/ml-serving.md` gets the live table. The **default `DETECTOR_MODE` changes only if the live numbers meet the 16a bar**; otherwise it stays `rule` and the README says why.
+- Tick items 16, 17, 26 (`[x]` or `[~]` with the measured limit).
+
+### Chunk 17: browser check of the dashboard  *(S, **Docker ON**, same session as 16b; item 30)*
+I drive the dashboard with a headless Playwright script kept in the scratchpad (not committed), taking screenshots of each step:
+1. Incident list loads; open an incident drawer; ML confidence shows (shadow mode on).
+2. Acknowledge → status changes, a second click gets the 409 message; Resolve likewise.
+3. False alarm / Real incident feedback → stored (checked through the API).
+4. Error states: stop the API container → each panel shows its error state, not a blank or a crash; start it again → it recovers.
+5. Fix small bugs found (include item 28, "list doesn't refresh after acknowledge/resolve", if it is a few lines). Anything bigger becomes a new open item, not a fix.
+6. You then click the same five steps yourself (about 5 minutes) to confirm by eye.
+- Tick item 30 (UI part). ES bulk timings / 3-indexer benchmark stay open unless time is left.
+
+### Chunk 18: final polish  *(M, **Docker ON**; items 27, Phase 9)*
+1. **Demo:** a 60–90 s recording (Playwright video of the dashboard with a scripted chaos run: an incident appears, the graph shows the root cause, ML confidence shown), converted to GIF with ffmpeg, saved under `docs/media/`, linked in the README. If ffmpeg isn't installed, commit the `.webm` and link it.
+2. **README numbers:** ML (v2 or v1 + the measured limit), live detection delay, live root-cause 6/7, benchmark headline. Every number links to the doc it comes from.
+3. **Final review pass** against section 1 goals and Phases 1–9: a short table (goal, met / partial / not, evidence) at the end of this file; open items 4b updated with honest statuses.
+4. Lint + all tests (backend, simulator, ml) green; one commit.
+
+### What stays out of scope
+Items 7, 18, 19, 21, 22, 25, 31, 32 (documented limits, not fixed here).
 
 ## 5. Expected score impact
 

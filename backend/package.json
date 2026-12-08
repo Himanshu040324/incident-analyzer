@@ -8,6 +8,7 @@
     "api": "node src/apps/api.js",
     "test:coverage": "jest --coverage",
     "eval:root-cause": "node scripts/evalRootCause.js",
+    "eval:root-cause:live": "node scripts/liveRootCause.js",
     "lint": "eslint .",
     "indexer": "node src/apps/indexer.js",
     "detector": "node src/apps/detector.js",

@@ -91,3 +91,14 @@ incidents "explain" real ones (76% -> 84% on seed 1).
 - **Clocks.** Ordering uses each log's own timestamp; skew between hosts of more than a few ms can flip the order of near-simultaneous errors.
 - **Simulator-only accuracy.** The numbers above come from simulator traffic, whose failures follow the topology by construction. Real systems have retries, async calls and partial failures. Expect lower.
 - **Hand-set weights and thresholds** (0.4/0.3/0.3, 50% support, 30 s/60 s windows) were not learned from real incidents.
+
+## Live check against the running stack (Phase 9)
+
+`backend/scripts/liveRootCause.js` (`npm run eval:root-cause:live`) breaks one service with the simulator against the **Docker stack** (real Kafka, indexer, detector, Mongo, API), waits for the links, then scores the graph of the most downstream involved incident exactly like `evalRootCause.js`. The detector was started with short dedup/idle settings (`DEDUP_TTL_SECONDS=5`, `INCIDENT_IDLE_CLOSE_MS=20000`, `INCIDENT_IDLE_SWEEP_MS=5000`) so one run does not leak into the next.
+
+| Attempt | Result | Notes |
+|---|---|---|
+| Runs back to back (about 10 s apart) | 3 / 8 | **Not a valid ranking measure.** Each run's incidents were still inside the 60 s linking window of the next, so graphs mixed two outages. It does show how badly overlapping incidents hurt. |
+| 75 s quiet gap between runs | **6 / 7** (86%) | Run 0 was wrong (leftover incidents from the previous attempt were still linkable); runs 1–6 were all correct. The script then died on run 8 with a transient `fetch failed` and was not re-run (the retry in the script was added afterwards). |
+
+So on live traffic with clean separation between outages, the ranking agrees with the offline figure (88.5%) within what 7 runs can show. **7 runs is too few for a percentage you could quote with confidence** (95% interval roughly 49–98%), and the simulator's random baseline errors were present but its failures are still synthetic. Overlapping outages, the realistic hard case, are not handled well.

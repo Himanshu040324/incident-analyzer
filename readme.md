@@ -169,7 +169,7 @@ Linking runs a few seconds after an incident opens (`CAUSAL_LINK_DELAY_MS`), bec
 
 `GET /api/incidents/:id/graph` collects the linked group and returns `rootCandidates`, each with a `score`, a `confidence` (its share among the candidates), the three signals behind it (trace coverage, depth in the dependency chain, how early it opened) and plain-language `reasons`. The drawer shows them under the graph. Links backed by under half of the effect's sampled traces count as coincidence. The graph is cycle-safe and capped at `CAUSAL_GRAPH_MAX_NODES` incidents.
 
-Measured with `npm run eval:root-cause` (in `backend/`): over 200 simulated chaos runs the top candidate was the injected service **88.5%** of the time (150 runs not used for tuning: 90%), against 25.5% for "the earliest incident wins". These are simulator numbers, not production numbers. Algorithm, assumptions and limits: [docs/root-cause.md](docs/root-cause.md).
+Measured with `npm run eval:root-cause` (in `backend/`): over 200 simulated chaos runs the top candidate was the injected service **88.5%** of the time (150 runs not used for tuning: 90%), against 25.5% for "the earliest incident wins". These are simulator numbers, not production numbers. A live check through the running Docker stack (`npm run eval:root-cause:live`) got **6 of 7** right when outages were separated by quiet gaps, but only **3 of 8** when outages overlapped within the 60 s linking window; 7 runs is too few for a confident percentage. Algorithm, assumptions, limits and the live results: [docs/root-cause.md](docs/root-cause.md).
 
 **This is correlation with a direction, not proof of causation.** It cannot tell a real cascade from two unrelated errors that happened to occur in order on the same trace, and it knows nothing about services missing from `topology.json`.
 
@@ -220,7 +220,7 @@ Socket.IO events pushed to the dashboard: `new-logs` (an array, batched) and `ne
 Stated plainly, because they matter more than the feature list:
 
 - **Root-cause links are correlation, not proof** (see [Root-cause linking](#root-cause-linking)). Coincidental baseline errors that happen to occur in dependency order on one trace can produce a link. Services not in `topology.json` are never linked, and the topology is hand-maintained.
-- **Ranking is hand-weighted and noise-sensitive.** Weights and thresholds were not learned from real incidents, and a routine error burst in a dependency can still be ranked above the real cause (most of the ~12% misses). Accuracy was measured on simulator traffic only. See [docs/root-cause.md](docs/root-cause.md).
+- **Ranking is hand-weighted and noise-sensitive.** Weights and thresholds were not learned from real incidents, and a routine error burst in a dependency can still be ranked above the real cause (most of the ~12% misses). Accuracy was measured on simulator traffic; the live check is only 7 runs, and overlapping outages (a second failure within 60 s) mix into one graph and are usually ranked wrong. See [docs/root-cause.md](docs/root-cause.md).
 - **Links appear a few seconds after an incident opens** (the link delay plus a sweep tick), not instantly.
 - **Links created by the old heuristic** (before topology-aware linking) are not removed from an existing database; they can connect incidents that were never related.
 - **The detector is a fixed threshold** (default: more than 5 errors per service per 60 s) with in-memory state; it resets on restart.
