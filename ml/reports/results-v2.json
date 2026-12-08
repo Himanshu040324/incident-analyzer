@@ -1,0 +1,921 @@
+{
+  "schemaVersion": 2,
+  "modelVersion": "v2",
+  "minPrecision": 0.85,
+  "data": "data_v2",
+  "select": "ttff",
+  "earlyWeight": 5.0,
+  "earlyS": 15.0,
+  "baselines": {
+    "all_incident": {
+      "precision": 0.501,
+      "recall": 1.0,
+      "f1": 0.6675,
+      "tp": 28817,
+      "fp": 28703,
+      "fn": 0,
+      "tn": 0
+    },
+    "current_rule (err_60 > 5)": {
+      "precision": 0.5369,
+      "recall": 0.9944,
+      "f1": 0.6973,
+      "tp": 28656,
+      "fp": 24716,
+      "fn": 161,
+      "tn": 3987
+    },
+    "tuned_rule (err_30 > 24, tuned on val)": {
+      "precision": 0.766,
+      "recall": 0.938,
+      "f1": 0.8433,
+      "tp": 27031,
+      "fp": 8256,
+      "fn": 1786,
+      "tn": 20447
+    }
+  },
+  "rule_on_val": {
+    "ttff_median_s": 0.4,
+    "ttff_p95_s": 13.2,
+    "false_page_rate": 1.0,
+    "row_precision": 0.5878
+  },
+  "false_page_cap": 0.5,
+  "trials": [
+    {
+      "name": "LogReg C=0.1 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.9904,
+      "threshold": 0.7706,
+      "constraints_met": true,
+      "val_p95": 50.525,
+      "val_median": 1.639,
+      "val_false_page_rate": 0.5,
+      "val_precision": 0.9752,
+      "val_recall": 0.9511
+    },
+    {
+      "name": "LogReg C=1.0 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.9911,
+      "threshold": 0.7682,
+      "constraints_met": true,
+      "val_p95": 50.525,
+      "val_median": 1.547,
+      "val_false_page_rate": 0.5,
+      "val_precision": 0.9755,
+      "val_recall": 0.9559
+    },
+    {
+      "name": "LogReg C=10.0 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.9913,
+      "threshold": 0.7961,
+      "constraints_met": true,
+      "val_p95": 50.525,
+      "val_median": 1.639,
+      "val_false_page_rate": 0.475,
+      "val_precision": 0.9765,
+      "val_recall": 0.9524
+    },
+    {
+      "name": "HistGB depth=3 iters=100 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.9958,
+      "threshold": 0.8227,
+      "constraints_met": true,
+      "val_p95": 53.41,
+      "val_median": 1.729,
+      "val_false_page_rate": 0.5,
+      "val_precision": 0.9828,
+      "val_recall": 0.9631
+    },
+    {
+      "name": "HistGB depth=3 iters=250 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.9964,
+      "threshold": 0.8568,
+      "constraints_met": true,
+      "val_p95": 53.41,
+      "val_median": 1.399,
+      "val_false_page_rate": 0.425,
+      "val_precision": 0.9863,
+      "val_recall": 0.9575
+    },
+    {
+      "name": "HistGB depth=5 iters=100 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.9969,
+      "threshold": 0.8142,
+      "constraints_met": true,
+      "val_p95": 40.209,
+      "val_median": 1.468,
+      "val_false_page_rate": 0.5,
+      "val_precision": 0.9852,
+      "val_recall": 0.97
+    },
+    {
+      "name": "HistGB depth=5 iters=250 [numeric]",
+      "featureSet": "numeric",
+      "val_pr_auc": 0.997,
+      "threshold": 0.8007,
+      "constraints_met": true,
+      "val_p95": 53.41,
+      "val_median": 1.163,
+      "val_false_page_rate": 0.475,
+      "val_precision": 0.9873,
+      "val_recall": 0.9675
+    },
+    {
+      "name": "LogReg C=0.1 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9908,
+      "threshold": 0.7489,
+      "constraints_met": true,
+      "val_p95": 46.247,
+      "val_median": 1.264,
+      "val_false_page_rate": 0.5,
+      "val_precision": 0.9757,
+      "val_recall": 0.9517
+    },
+    {
+      "name": "LogReg C=1.0 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9917,
+      "threshold": 0.7901,
+      "constraints_met": true,
+      "val_p95": 50.525,
+      "val_median": 1.325,
+      "val_false_page_rate": 0.5,
+      "val_precision": 0.978,
+      "val_recall": 0.9494
+    },
+    {
+      "name": "LogReg C=10.0 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.992,
+      "threshold": 0.7982,
+      "constraints_met": true,
+      "val_p95": 50.525,
+      "val_median": 1.325,
+      "val_false_page_rate": 0.5,
+      "val_precision": 0.9785,
+      "val_recall": 0.9499
+    },
+    {
+      "name": "HistGB depth=3 iters=100 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9959,
+      "threshold": 0.818,
+      "constraints_met": true,
+      "val_p95": 58.556,
+      "val_median": 1.288,
+      "val_false_page_rate": 0.5,
+      "val_precision": 0.9825,
+      "val_recall": 0.9628
+    },
+    {
+      "name": "HistGB depth=3 iters=250 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9967,
+      "threshold": 0.8493,
+      "constraints_met": true,
+      "val_p95": 53.41,
+      "val_median": 1.17,
+      "val_false_page_rate": 0.45,
+      "val_precision": 0.9869,
+      "val_recall": 0.9626
+    },
+    {
+      "name": "HistGB depth=5 iters=100 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9969,
+      "threshold": 0.817,
+      "constraints_met": true,
+      "val_p95": 53.41,
+      "val_median": 1.502,
+      "val_false_page_rate": 0.5,
+      "val_precision": 0.9851,
+      "val_recall": 0.9698
+    },
+    {
+      "name": "HistGB depth=5 iters=250 [numeric+text]",
+      "featureSet": "numeric+text",
+      "val_pr_auc": 0.9972,
+      "threshold": 0.7308,
+      "constraints_met": true,
+      "val_p95": 50.525,
+      "val_median": 0.938,
+      "val_false_page_rate": 0.5,
+      "val_precision": 0.9853,
+      "val_recall": 0.9745
+    }
+  ],
+  "selected": {
+    "name": "HistGB depth=5 iters=100 [numeric]",
+    "featureSet": "numeric",
+    "val_pr_auc": 0.9969
+  },
+  "operating_point": {
+    "threshold": 0.8142,
+    "precision_target_met_on_val": true,
+    "val": {
+      "precision": 0.9852,
+      "recall": 0.97,
+      "f1": 0.9776,
+      "tp": 31920,
+      "fp": 478,
+      "fn": 986,
+      "tn": 26887
+    }
+  },
+  "test": {
+    "model_at_precision_target": {
+      "precision": 0.9823,
+      "recall": 0.9709,
+      "f1": 0.9765,
+      "tp": 27978,
+      "fp": 505,
+      "fn": 839,
+      "tn": 28198
+    },
+    "model_at_best_f1_threshold": {
+      "precision": 0.9748,
+      "recall": 0.9796,
+      "f1": 0.9772,
+      "tp": 28228,
+      "fp": 729,
+      "fn": 589,
+      "tn": 27974
+    },
+    "pr_auc": 0.9965,
+    "per_type": [
+      {
+        "type": "deploy_spike",
+        "rows": 3481,
+        "incident_rows": 0,
+        "flagged": 26,
+        "tp": 0,
+        "fp": 26,
+        "fn": 0,
+        "tn": 3455,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      {
+        "type": "incident_amid_noise",
+        "rows": 19496,
+        "incident_rows": 13221,
+        "flagged": 13270,
+        "tp": 12994,
+        "fp": 276,
+        "fn": 227,
+        "tn": 5999,
+        "precision": 0.9792,
+        "recall": 0.9828
+      },
+      {
+        "type": "noisy_service",
+        "rows": 5976,
+        "incident_rows": 0,
+        "flagged": 12,
+        "tp": 0,
+        "fp": 12,
+        "fn": 0,
+        "tn": 5964,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      {
+        "type": "outage_cascade",
+        "rows": 12330,
+        "incident_rows": 10461,
+        "flagged": 10373,
+        "tp": 10349,
+        "fp": 24,
+        "fn": 112,
+        "tn": 1845,
+        "precision": 0.9977,
+        "recall": 0.9893
+      },
+      {
+        "type": "quiet",
+        "rows": 1572,
+        "incident_rows": 0,
+        "flagged": 2,
+        "tp": 0,
+        "fp": 2,
+        "fn": 0,
+        "tn": 1570,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      {
+        "type": "self_resolving_burst",
+        "rows": 3071,
+        "incident_rows": 0,
+        "flagged": 51,
+        "tp": 0,
+        "fp": 51,
+        "fn": 0,
+        "tn": 3020,
+        "precision": 0.0,
+        "recall": 0.0
+      },
+      {
+        "type": "single_service_failure",
+        "rows": 6579,
+        "incident_rows": 2868,
+        "flagged": 2710,
+        "tp": 2654,
+        "fp": 56,
+        "fn": 214,
+        "tn": 3655,
+        "precision": 0.9793,
+        "recall": 0.9254
+      },
+      {
+        "type": "slow_burn",
+        "rows": 5015,
+        "incident_rows": 2267,
+        "flagged": 2039,
+        "tp": 1981,
+        "fp": 58,
+        "fn": 286,
+        "tn": 2690,
+        "precision": 0.9716,
+        "recall": 0.8738
+      }
+    ],
+    "rule_signal_pr_auc (err_60 as score)": 0.9256
+  },
+  "ttff": {
+    "model_test": {
+      "incident_scenarios": 40,
+      "ttff_median_s": 0.9,
+      "ttff_p95_s": 59.9,
+      "missed": 0,
+      "noise_scenarios": 40,
+      "false_page_rate": 0.45,
+      "row_precision": 0.9823,
+      "row_recall": 0.9709,
+      "per_type": {
+        "incident_amid_noise": {
+          "median_s": 0.7,
+          "p95_s": 2.8
+        },
+        "outage_cascade": {
+          "median_s": 0.5,
+          "p95_s": 1.5
+        },
+        "single_service_failure": {
+          "median_s": 1.6,
+          "p95_s": 13.1
+        },
+        "slow_burn": {
+          "median_s": 46.1,
+          "p95_s": 174.9
+        }
+      }
+    },
+    "rule_test": {
+      "incident_scenarios": 40,
+      "ttff_median_s": 0.5,
+      "ttff_p95_s": 29.6,
+      "missed": 0,
+      "noise_scenarios": 40,
+      "false_page_rate": 0.925,
+      "row_precision": 0.5369,
+      "row_recall": 0.9944,
+      "per_type": {
+        "incident_amid_noise": {
+          "median_s": 0.4,
+          "p95_s": 1.7
+        },
+        "outage_cascade": {
+          "median_s": 0.5,
+          "p95_s": 1.0
+        },
+        "single_service_failure": {
+          "median_s": 0.0,
+          "p95_s": 3.7
+        },
+        "slow_burn": {
+          "median_s": 0.0,
+          "p95_s": 45.7
+        }
+      }
+    },
+    "model_grid": {
+      "cells": 24,
+      "median_s": 4.0,
+      "p95_s": Infinity,
+      "never": 11
+    },
+    "rule_grid": {
+      "cells": 24,
+      "median_s": 1.6,
+      "p95_s": 26.2,
+      "never": 0
+    },
+    "grid_cells": [
+      {
+        "warmup_s": 0,
+        "rps": 1,
+        "fail_share": 1.0,
+        "ttff_s": Infinity,
+        "rule_ttff_s": 3.9
+      },
+      {
+        "warmup_s": 0,
+        "rps": 1,
+        "fail_share": 0.3,
+        "ttff_s": Infinity,
+        "rule_ttff_s": 32.3
+      },
+      {
+        "warmup_s": 0,
+        "rps": 7,
+        "fail_share": 1.0,
+        "ttff_s": 2.9,
+        "rule_ttff_s": 0.6
+      },
+      {
+        "warmup_s": 0,
+        "rps": 7,
+        "fail_share": 0.3,
+        "ttff_s": Infinity,
+        "rule_ttff_s": 4.6
+      },
+      {
+        "warmup_s": 0,
+        "rps": 20,
+        "fail_share": 1.0,
+        "ttff_s": 1.0,
+        "rule_ttff_s": 0.2
+      },
+      {
+        "warmup_s": 0,
+        "rps": 20,
+        "fail_share": 0.3,
+        "ttff_s": 4.0,
+        "rule_ttff_s": 1.6
+      },
+      {
+        "warmup_s": 10,
+        "rps": 1,
+        "fail_share": 1.0,
+        "ttff_s": Infinity,
+        "rule_ttff_s": 6.9
+      },
+      {
+        "warmup_s": 10,
+        "rps": 1,
+        "fail_share": 0.3,
+        "ttff_s": Infinity,
+        "rule_ttff_s": 21.4
+      },
+      {
+        "warmup_s": 10,
+        "rps": 7,
+        "fail_share": 1.0,
+        "ttff_s": 2.9,
+        "rule_ttff_s": 0.9
+      },
+      {
+        "warmup_s": 10,
+        "rps": 7,
+        "fail_share": 0.3,
+        "ttff_s": Infinity,
+        "rule_ttff_s": 3.6
+      },
+      {
+        "warmup_s": 10,
+        "rps": 20,
+        "fail_share": 1.0,
+        "ttff_s": 1.1,
+        "rule_ttff_s": 0.3
+      },
+      {
+        "warmup_s": 10,
+        "rps": 20,
+        "fail_share": 0.3,
+        "ttff_s": 4.0,
+        "rule_ttff_s": 1.0
+      },
+      {
+        "warmup_s": 60,
+        "rps": 1,
+        "fail_share": 1.0,
+        "ttff_s": Infinity,
+        "rule_ttff_s": 5.4
+      },
+      {
+        "warmup_s": 60,
+        "rps": 1,
+        "fail_share": 0.3,
+        "ttff_s": Infinity,
+        "rule_ttff_s": 26.2
+      },
+      {
+        "warmup_s": 60,
+        "rps": 7,
+        "fail_share": 1.0,
+        "ttff_s": 3.0,
+        "rule_ttff_s": 0.7
+      },
+      {
+        "warmup_s": 60,
+        "rps": 7,
+        "fail_share": 0.3,
+        "ttff_s": 13.8,
+        "rule_ttff_s": 3.1
+      },
+      {
+        "warmup_s": 60,
+        "rps": 20,
+        "fail_share": 1.0,
+        "ttff_s": 0.5,
+        "rule_ttff_s": 0.3
+      },
+      {
+        "warmup_s": 60,
+        "rps": 20,
+        "fail_share": 0.3,
+        "ttff_s": 1.8,
+        "rule_ttff_s": 1.1
+      },
+      {
+        "warmup_s": 300,
+        "rps": 1,
+        "fail_share": 1.0,
+        "ttff_s": Infinity,
+        "rule_ttff_s": 6.5
+      },
+      {
+        "warmup_s": 300,
+        "rps": 1,
+        "fail_share": 0.3,
+        "ttff_s": Infinity,
+        "rule_ttff_s": 25.6
+      },
+      {
+        "warmup_s": 300,
+        "rps": 7,
+        "fail_share": 1.0,
+        "ttff_s": 3.2,
+        "rule_ttff_s": 0.8
+      },
+      {
+        "warmup_s": 300,
+        "rps": 7,
+        "fail_share": 0.3,
+        "ttff_s": Infinity,
+        "rule_ttff_s": 2.9
+      },
+      {
+        "warmup_s": 300,
+        "rps": 20,
+        "fail_share": 1.0,
+        "ttff_s": 1.2,
+        "rule_ttff_s": 0.3
+      },
+      {
+        "warmup_s": 300,
+        "rps": 20,
+        "fail_share": 0.3,
+        "ttff_s": 2.9,
+        "rule_ttff_s": 0.7
+      }
+    ]
+  },
+  "importance": [
+    {
+      "feature": "err_5",
+      "pr_auc_drop": 0.0279
+    },
+    {
+      "feature": "secs_since_msg",
+      "pr_auc_drop": 0.0066
+    },
+    {
+      "feature": "crit_frac_60",
+      "pr_auc_drop": 0.0054
+    },
+    {
+      "feature": "msg_share_300",
+      "pr_auc_drop": 0.0031
+    },
+    {
+      "feature": "rate_vs_base",
+      "pr_auc_drop": 0.003
+    },
+    {
+      "feature": "trace_err_services",
+      "pr_auc_drop": 0.003
+    },
+    {
+      "feature": "sys_err_share_60",
+      "pr_auc_drop": 0.0021
+    },
+    {
+      "feature": "err_rate_5",
+      "pr_auc_drop": 0.0019
+    },
+    {
+      "feature": "history_s",
+      "pr_auc_drop": 0.0005
+    },
+    {
+      "feature": "err_10",
+      "pr_auc_drop": 0.0003
+    },
+    {
+      "feature": "warn_to_err_30",
+      "pr_auc_drop": 0.0003
+    },
+    {
+      "feature": "base_rate_per_min",
+      "pr_auc_drop": 0.0003
+    }
+  ],
+  "examples": {
+    "false_positives": [
+      {
+        "scenarioType": "incident_amid_noise",
+        "service": "api-gateway",
+        "message": "Upstream delivery-service failed",
+        "score": 0.999,
+        "err_60": 282.0,
+        "err_300": 462.0,
+        "rate_vs_base": 2.572,
+        "trace_err_services": 2.0,
+        "msg_share_300": 0.29
+      },
+      {
+        "scenarioType": "incident_amid_noise",
+        "service": "api-gateway",
+        "message": "Upstream delivery-service failed",
+        "score": 0.999,
+        "err_60": 440.0,
+        "err_300": 1080.0,
+        "rate_vs_base": 2.233,
+        "trace_err_services": 2.0,
+        "msg_share_300": 0.379
+      },
+      {
+        "scenarioType": "incident_amid_noise",
+        "service": "delivery-service",
+        "message": "GPS coordinates out of range",
+        "score": 0.998,
+        "err_60": 638.0,
+        "err_300": 1307.0,
+        "rate_vs_base": 3.064,
+        "trace_err_services": 1.0,
+        "msg_share_300": 0.357
+      },
+      {
+        "scenarioType": "outage_cascade",
+        "service": "api-gateway",
+        "message": "Upstream delivery-service failed",
+        "score": 0.998,
+        "err_60": 180.0,
+        "err_300": 278.0,
+        "rate_vs_base": 1.184,
+        "trace_err_services": 2.0,
+        "msg_share_300": 0.496
+      },
+      {
+        "scenarioType": "incident_amid_noise",
+        "service": "api-gateway",
+        "message": "Upstream delivery-service failed",
+        "score": 0.998,
+        "err_60": 439.0,
+        "err_300": 803.0,
+        "rate_vs_base": 2.729,
+        "trace_err_services": 2.0,
+        "msg_share_300": 0.351
+      }
+    ],
+    "false_negatives": [
+      {
+        "scenarioType": "slow_burn",
+        "service": "api-gateway",
+        "message": "Request routing table out of date",
+        "score": 0.007,
+        "err_60": 14.0,
+        "err_300": 14.0,
+        "rate_vs_base": 0.977,
+        "trace_err_services": 1.0,
+        "msg_share_300": 0.357
+      },
+      {
+        "scenarioType": "incident_amid_noise",
+        "service": "order-service",
+        "message": "Order validation failed: invalid SKU",
+        "score": 0.007,
+        "err_60": 23.0,
+        "err_300": 88.0,
+        "rate_vs_base": 0.933,
+        "trace_err_services": 1.0,
+        "msg_share_300": 0.273
+      },
+      {
+        "scenarioType": "single_service_failure",
+        "service": "delivery-service",
+        "message": "Delivery partner API timeout",
+        "score": 0.007,
+        "err_60": 10.0,
+        "err_300": 19.0,
+        "rate_vs_base": 2.372,
+        "trace_err_services": 1.0,
+        "msg_share_300": 0.158
+      },
+      {
+        "scenarioType": "slow_burn",
+        "service": "api-gateway",
+        "message": "Rate limiter backend unavailable",
+        "score": 0.008,
+        "err_60": 28.0,
+        "err_300": 33.0,
+        "rate_vs_base": 0.956,
+        "trace_err_services": 1.0,
+        "msg_share_300": 0.121
+      },
+      {
+        "scenarioType": "slow_burn",
+        "service": "api-gateway",
+        "message": "Request routing table out of date",
+        "score": 0.008,
+        "err_60": 6.0,
+        "err_300": 6.0,
+        "rate_vs_base": 0.923,
+        "trace_err_services": 1.0,
+        "msg_share_300": 0.333
+      }
+    ]
+  },
+  "extras": {
+    "ablation": [
+      {
+        "without": "(none: all numeric features)",
+        "test_pr_auc": 0.9968,
+        "precision": 0.8286,
+        "recall": 0.997,
+        "f1": 0.905
+      },
+      {
+        "without": "trace (trace_err_*)",
+        "test_pr_auc": 0.9964,
+        "precision": 0.8242,
+        "recall": 0.9974,
+        "f1": 0.9026
+      },
+      {
+        "without": "message mix (msg_*, distinct_msgs, secs_since_msg)",
+        "test_pr_auc": 0.9938,
+        "precision": 0.8273,
+        "recall": 0.9963,
+        "f1": 0.904
+      },
+      {
+        "without": "own history (base_rate, rate_vs_base)",
+        "test_pr_auc": 0.9966,
+        "precision": 0.8257,
+        "recall": 0.9969,
+        "f1": 0.9032
+      },
+      {
+        "without": "system-wide (sys_err_*)",
+        "test_pr_auc": 0.9971,
+        "precision": 0.8308,
+        "recall": 0.9971,
+        "f1": 0.9064
+      },
+      {
+        "without": "rate of change (err_prev_60, rate_change_60)",
+        "test_pr_auc": 0.9967,
+        "precision": 0.8253,
+        "recall": 0.9969,
+        "f1": 0.903
+      },
+      {
+        "without": "(plus message-text features)",
+        "test_pr_auc": 0.9971,
+        "precision": 0.8264,
+        "recall": 0.9969,
+        "f1": 0.9036
+      }
+    ],
+    "leave_one_type_out": [
+      {
+        "held_out_type": "outage_cascade",
+        "recall_when_unseen": 0.9975,
+        "recall_when_seen": 0.9991,
+        "precision_when_unseen": 0.9717,
+        "precision_when_seen": 0.9701
+      },
+      {
+        "held_out_type": "single_service_failure",
+        "recall_when_unseen": 0.992,
+        "recall_when_seen": 0.9976,
+        "precision_when_unseen": 0.8126,
+        "precision_when_seen": 0.8329
+      },
+      {
+        "held_out_type": "slow_burn",
+        "recall_when_unseen": 0.9757,
+        "recall_when_seen": 0.9806,
+        "precision_when_unseen": 0.7573,
+        "precision_when_seen": 0.7773
+      },
+      {
+        "held_out_type": "incident_amid_noise",
+        "recall_when_unseen": 0.9904,
+        "recall_when_seen": 0.998,
+        "precision_when_unseen": 0.8999,
+        "precision_when_seen": 0.8949
+      }
+    ],
+    "fresh_seed": {
+      "seed": 2,
+      "rows": 197827,
+      "model": {
+        "precision": 0.9781,
+        "recall": 0.9662,
+        "f1": 0.9721,
+        "tp": 70842,
+        "fp": 1587,
+        "fn": 2475,
+        "tn": 122923
+      },
+      "pr_auc": 0.9949,
+      "current_rule": {
+        "precision": 0.3882,
+        "recall": 0.997,
+        "f1": 0.5589,
+        "tp": 73097,
+        "fp": 115178,
+        "fn": 220,
+        "tn": 9332
+      },
+      "ttff_model": {
+        "incident_scenarios": 96,
+        "ttff_median_s": 2.0,
+        "ttff_p95_s": 60.2,
+        "missed": 0,
+        "noise_scenarios": 96,
+        "false_page_rate": 0.667,
+        "row_precision": 0.9781,
+        "row_recall": 0.9662,
+        "per_type": {
+          "incident_amid_noise": {
+            "median_s": 0.8,
+            "p95_s": 4.1
+          },
+          "outage_cascade": {
+            "median_s": 0.8,
+            "p95_s": 2.6
+          },
+          "single_service_failure": {
+            "median_s": 2.1,
+            "p95_s": 33.7
+          },
+          "slow_burn": {
+            "median_s": 21.6,
+            "p95_s": 89.9
+          }
+        }
+      },
+      "ttff_rule": {
+        "incident_scenarios": 96,
+        "ttff_median_s": 0.0,
+        "ttff_p95_s": 5.3,
+        "missed": 0,
+        "noise_scenarios": 96,
+        "false_page_rate": 1.0,
+        "row_precision": 0.3882,
+        "row_recall": 0.997,
+        "per_type": {
+          "incident_amid_noise": {
+            "median_s": 0.3,
+            "p95_s": 3.0
+          },
+          "outage_cascade": {
+            "median_s": 0.0,
+            "p95_s": 1.3
+          },
+          "single_service_failure": {
+            "median_s": 0.0,
+            "p95_s": 4.5
+          },
+          "slow_burn": {
+            "median_s": 0.0,
+            "p95_s": 12.9
+          }
+        }
+      }
+    }
+  }
+}

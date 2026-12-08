@@ -17,9 +17,14 @@ import zlib
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 
-SCHEMA_VERSION = 1
+# Schema 2 appends the cold-start features below; every schema-1 feature is unchanged, so a
+# schema-1 model still scores correctly with this code (it just reads fewer columns).
+SCHEMA_VERSION = 2
+SUPPORTED_SCHEMAS = (1, 2)
 
 WINDOWS_S = (30, 60, 300)
+SHORT_WINDOWS_S = (5, 10)  # schema 2: react within seconds, need no history
+HISTORY_CAP_S = 300  # schema 2: "how long have we watched this service", capped (see history_s)
 BASELINE_S = 1800
 MSG_CAP_S = 3600
 TEXT_BUCKETS = 32
@@ -47,6 +52,10 @@ NUMERIC_FEATURES = (
         "rate_vs_base",
     ]
 )
+# Schema 2. Appended, never interleaved, so schema-1 column positions stay put.
+COLD_START_FEATURES = [f"err_{w}" for w in SHORT_WINDOWS_S] + [f"err_rate_{w}" for w in SHORT_WINDOWS_S] + ["history_s"]
+NUMERIC_FEATURES_V1 = list(NUMERIC_FEATURES)
+NUMERIC_FEATURES = NUMERIC_FEATURES + COLD_START_FEATURES
 TEXT_FEATURES = ["is_cascade_msg"] + [f"tok_{i}" for i in range(TEXT_BUCKETS)]
 ALL_FEATURES = NUMERIC_FEATURES + TEXT_FEATURES
 
@@ -225,6 +234,17 @@ class FeatureExtractor:
         base = hist_err / max(history_s / 60, 1.0)
         f["base_rate_per_min"] = base
         f["rate_vs_base"] = f["err_60"] / (base + 0.5)
+
+        # schema 2: absolute short windows, meaningful from the first second
+        for w in SHORT_WINDOWS_S:
+            lo = t - w * 1000
+            err = self.err[service].count(lo, t)
+            total = self.total[service].count(lo, t)
+            f[f"err_{w}"] = float(err)
+            f[f"err_rate_{w}"] = err / total if total else 0.0
+        # Seconds this service has been watched. Capped: training scenarios last minutes, a live
+        # service runs for days; beyond the cap the value only means "warm", so it stays in range.
+        f["history_s"] = float(min((t - self.first_seen[service]) / 1000, HISTORY_CAP_S))
 
         f.update(text_features(norm))
         return f

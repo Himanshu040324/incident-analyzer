@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 from fastapi.testclient import TestClient
 
-from features import NUMERIC_FEATURES, FeatureExtractor
+from features import FeatureExtractor
 from serving.app import create_app
 from serving.scorer import Scorer
 
@@ -25,10 +25,12 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--data", default=str(HERE / "data"))
 ap.add_argument("--split", default="test")
 ap.add_argument("--batch", type=int, default=100)
+ap.add_argument("--model", default="v1")
 args = ap.parse_args()
 
-model = joblib.load(HERE / "models" / "model-v1.joblib")
-meta = json.loads((HERE / "models" / "model-v1.json").read_text(encoding="utf8"))
+model = joblib.load(HERE / "models" / f"model-{args.model}.joblib")
+meta = json.loads((HERE / "models" / f"model-{args.model}.json").read_text(encoding="utf8"))
+COLS = meta["features"]
 
 scenarios, order = {}, []
 for line in (Path(args.data) / f"{args.split}.jsonl").read_text(encoding="utf8").splitlines():
@@ -42,14 +44,14 @@ worst, rows, flips = 0.0, 0, 0
 for sid in order:
     logs = scenarios[sid]
     ex = FeatureExtractor()
-    X = [[f[c] for c in NUMERIC_FEATURES] for f in (ex.update(l) for l in logs) if f is not None]
-    want = model.predict_proba(pd.DataFrame(X, columns=NUMERIC_FEATURES))[:, 1] if X else np.array([])
+    X = [[f[c] for c in COLS] for f in (ex.update(l) for l in logs) if f is not None]
+    want = model.predict_proba(pd.DataFrame(X, columns=COLS))[:, 1] if X else np.array([])
 
     client = TestClient(create_app(Scorer(model, meta)))
     got = []
     for i in range(0, len(logs), args.batch):
         batch = [{k: l.get(k) for k in ("service", "level", "message", "traceId", "timestamp")} for l in logs[i : i + args.batch]]
-        r = client.post("/predict", json={"featureSchemaVersion": 1, "logs": batch})
+        r = client.post("/predict", json={"featureSchemaVersion": meta["featureSchemaVersion"], "logs": batch})
         r.raise_for_status()
         got += [p for p in r.json()["predictions"] if p is not None]
     assert len(got) == len(want), (sid, len(got), len(want))

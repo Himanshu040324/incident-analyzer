@@ -16,7 +16,7 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from features import MSG_CAP_S, NUMERIC_FEATURES, SCHEMA_VERSION, FeatureExtractor, _parse_ms
+from features import NUMERIC_FEATURES, NUMERIC_FEATURES_V1, SUPPORTED_SCHEMAS, FeatureExtractor, _parse_ms
 
 PRUNE_EVERY = 2000
 TOP_K = 3
@@ -28,14 +28,15 @@ class SchemaMismatch(Exception):
 
 class Scorer:
     def __init__(self, model, meta: dict, lock=None):
-        if meta.get("featureSchemaVersion") != SCHEMA_VERSION:
-            raise SchemaMismatch(
-                f"model was trained on feature schema {meta.get('featureSchemaVersion')}, code is schema {SCHEMA_VERSION}"
-            )
-        if list(meta["features"]) != list(NUMERIC_FEATURES):
-            raise SchemaMismatch("model feature list differs from features.NUMERIC_FEATURES")
+        schema = meta.get("featureSchemaVersion")
+        if schema not in SUPPORTED_SCHEMAS:
+            raise SchemaMismatch(f"model was trained on feature schema {schema}, code supports {SUPPORTED_SCHEMAS}")
+        expected = NUMERIC_FEATURES_V1 if schema == 1 else NUMERIC_FEATURES
+        if list(meta["features"]) != list(expected):
+            raise SchemaMismatch(f"model feature list differs from the schema-{schema} feature list")
         self.model = model
         self.meta = meta
+        self.schema = schema
         self.features = list(meta["features"])
         self.threshold = float(meta["threshold"])
         self.reference = np.array([meta["reference"][c] for c in self.features], dtype=float)

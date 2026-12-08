@@ -151,3 +151,88 @@ test("noisy_service errors span the whole scenario", () => {
   const times = errors(logs).filter((l) => l.service === scenario.event.service).map((l) => Date.parse(l.timestamp) - START);
   assert.ok(Math.min(...times) < 60_000 && Math.max(...times) > 400_000);
 });
+
+// ---- v2 dataset options: wider request rates, cold starts -------------------------------------
+
+const makeWith = (type, seed, opts) =>
+  generateScenario({ id: "s", type, rng: createRng(seed), topology, startMs: START, durationMs: 480_000, ...opts });
+
+test("default options draw no extra random numbers (old seeds reproduce old data)", () => {
+  for (const type of SCENARIO_TYPES) {
+    assert.deepEqual(makeWith(type, 7, { intervalRange: null, coldStartShare: 0 }).logs, make(type, 7).logs, type);
+  }
+});
+
+test("intervalRange: every scenario's request interval lies in the range, and both ends get used", () => {
+  const seen = [];
+  for (let seed = 1; seed <= 60; seed++) {
+    const { scenario } = makeWith("quiet", seed, { intervalRange: [50, 800] });
+    assert.ok(scenario.intervalMs >= 50 && scenario.intervalMs <= 800, String(scenario.intervalMs));
+    seen.push(scenario.intervalMs);
+  }
+  assert.ok(Math.min(...seen) < 100 && Math.max(...seen) > 400, `range barely covered: ${Math.min(...seen)}-${Math.max(...seen)}`);
+});
+
+test("a fast scenario really has more traffic than a slow one", () => {
+  const fast = makeWith("quiet", 1, { intervalRange: [50, 50] }).logs.length;
+  const slow = makeWith("quiet", 1, { intervalRange: [800, 800] }).logs.length;
+  assert.ok(fast > slow * 8, `${fast} vs ${slow}`);
+});
+
+test("coldStartShare=1: every event (incident or noise) starts in the first 30 s", () => {
+  for (const type of SCENARIO_TYPES.filter((t) => t !== "quiet")) {
+    for (let seed = 1; seed <= 5; seed++) {
+      const { scenario, logs } = makeWith(type, seed, { coldStartShare: 1 });
+      assert.equal(scenario.coldStart, true);
+      assert.ok(scenario.event.fromMs <= 30_000, `${type}: event at ${scenario.event.fromMs} ms`);
+      if (INCIDENT_TYPES.includes(type) && type !== "slow_burn") {
+        const first = Date.parse(incidentRows(logs)[0].timestamp) - START;
+        assert.ok(first < 40_000, `${type}: first incident row at ${first} ms`); // slow_burn excluded: it starts at 0.05 errors/s
+      }
+    }
+  }
+});
+
+test("coldStartShare: roughly that share of scenarios are cold, noise types included", () => {
+  let cold = 0;
+  let coldNoise = 0;
+  for (let seed = 1; seed <= 200; seed++) {
+    const type = SCENARIO_TYPES[seed % SCENARIO_TYPES.length];
+    const { scenario } = makeWith(type, seed, { coldStartShare: 0.3 });
+    cold += scenario.coldStart;
+    coldNoise += scenario.coldStart && NOISE_TYPES.includes(type);
+  }
+  assert.ok(cold > 40 && cold < 80, String(cold));
+  assert.ok(coldNoise > 10, "cold starts must also hit noise scenarios, or 'cold' itself becomes a label shortcut");
+});
+
+test("noiseScaleRange: background error share follows the drawn scale; 0 means no background errors", () => {
+  const share = (logs) => logs.filter((l) => l.level === "ERROR").length / logs.length;
+  const clean = makeWith("quiet", 3, { noiseScaleRange: [0, 0] });
+  assert.equal(clean.scenario.noiseScale, 0);
+  assert.equal(errors(clean.logs).length, 0);
+  const normal = share(make("quiet", 3).logs);
+  const half = share(makeWith("quiet", 3, { noiseScaleRange: [0.5, 0.5] }).logs);
+  assert.ok(Math.abs(half / normal - 0.5) < 0.15, `${half} vs ${normal}`);
+});
+
+test("noiseScaleRange: an outage on a clean system still has incident rows and cascades", () => {
+  const { logs } = makeWith("outage_cascade", 2, { noiseScaleRange: [0, 0] });
+  assert.ok(incidentRows(logs).length > 20);
+  assert.ok(incidentRows(logs).some((l) => l.message.startsWith("Upstream ")));
+  assert.equal(errors(logs).filter((l) => l.label === "noise").length, 0);
+});
+
+test("messageVariety: injected events of both labels use 1 to 3 distinct messages", () => {
+  const counts = { incident: new Set(), noise: new Set() };
+  for (let seed = 1; seed <= 40; seed++) {
+    for (const [type, label] of [["single_service_failure", "incident"], ["self_resolving_burst", "noise"]]) {
+      const { scenario, logs } = makeWith(type, seed, { messageVariety: true, noiseScaleRange: [0, 0] });
+      const own = logs.filter((l) => l.label === label && l.service === scenario.event.service);
+      const n = new Set(own.map((l) => l.message)).size;
+      assert.ok(n >= 1 && n <= 3, `${type}: ${n}`);
+      counts[label].add(n);
+    }
+  }
+  assert.ok(counts.incident.has(1) && counts.noise.has(3), "message count must not separate the labels");
+});

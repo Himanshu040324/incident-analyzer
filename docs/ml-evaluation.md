@@ -120,3 +120,102 @@ the first seconds of the outage, when the window has barely begun to fill (`err_
 - **Gradient boosting has no ONNX/Node path wired yet.** Serving (FastAPI or ONNX) is Phase 7d, and the Node
   feature code must reproduce `features.py` exactly; the message normaliser already has a shared golden test.
 - **Rate-based features need warm-up:** the first minutes of a service's history have no baseline.
+
+## v2: time to first flag (Chunk 16a, 2026-12-09)
+
+**Question:** the live shadow run showed v1 pages an outage 7–35 s after the rule ([ml-serving.md](ml-serving.md)).
+Can retraining make the model page about as fast as the rule while keeping its precision?
+**Answer: partly. v2 is much better than v1 and pages far less often for nothing, but it misses the bar
+set before training, so `model-v1` stays the served model.** This section is the record of that attempt.
+
+### What a pager sees: the new measures (`ml/ttff.py`)
+
+Per-row precision and recall count every row of a burst, so a model that flags an outage 30 s late still
+scores 0.99 recall. `ttff.py` measures what an on-call engineer experiences instead:
+
+- **TTFF** (time to first flag): per incident scenario, seconds from its first real error to the first
+  *flagged* incident row; never flagged = missed (counts as infinite in the p95).
+- **False-page rate:** share of noise-only scenarios (bursts, deploys, noisy services, quiet) with at
+  least one flagged row. In `ml` mode one flagged row opens an incident, so each of those is a real page.
+- **Synthetic grid:** one service, healthy traffic for a warm-up of 0 / 10 / 60 / 300 s, then 100% or 30%
+  of its requests fail for 40 s, at 1 / 7 / 20 requests/s (24 cells, median of 5 seeds each).
+  0 s warm-up is a service, or an ML process, that has just started.
+
+Measured on v1 this showed what the row metrics hid: on the grid **v1 never flags 16 of 24 cells**
+(every cold start, and nearly every 30% failure); on its own test split it already **pages for 100% of
+noise scenarios** (row precision 0.92 hides 2–42 stray flags per scenario). The rule pages 100% too.
+
+### What changed for v2
+
+| Change | Why | Where |
+|---|---|---|
+| Request interval drawn log-uniformly from 50–800 ms per scenario (v1: 300–800 ms) | Live traffic reaches ~20 requests/s; v1 never saw it | `dataset.js --interval-ms=50-800` |
+| 30% of scenarios (incident *and* noise) start their event within 30 s of the first log | Cold starts; noise too, or "cold" would become a label shortcut | `--cold-start-share=0.3` |
+| Background ERROR/WARN rate scaled 0–1 per scenario (v1: always 5% / 15%) | v1 had never seen a quiet system where one service starts failing; the probe showed that context, not the error rate, held its score down | `--noise-scale=0-1` |
+| 1–3 distinct messages for every injected event | v1's data gave "one message type" only to noise bursts | `--message-variety` |
+| 5 new features: errors and error share over 5 s and 10 s, seconds of history (capped at 300) | Signals that need no history | `features.py`, schema 2 |
+| Incident rows in the first 15 s of an incident weighted 5× | They decide when the page goes out | `train.py --early-weight 5` |
+| Model and threshold chosen on validation by **p95 TTFF**, subject to row precision ≥ 0.85 and false-page rate ≤ ½ the rule's | Optimise what matters, under the precision constraint | `train.py --select ttff` |
+
+All generator options are off by default and draw no extra random numbers, so `node dataset.js` still
+produces v1's dataset byte for byte (checked by hash and by a test). Schema-2 features are appended;
+the 23 schema-1 columns are identical to before (0.0 difference on all three splits), and the scorer
+accepts both schemas, so v1 is served unchanged. Parity through the HTTP path: v2 on its 80 test
+scenarios (57,520 rows), max difference 0.00005, 0 decisions changed.
+
+Reproduce (about 25 minutes, most of it `--extras`):
+`node simulator/dataset.js --seed=1 --per-type=48 --interval-ms=50-800 --cold-start-share=0.3 --noise-scale=0-1 --message-variety --out=ml/data_v2`,
+then in `ml/`: `python build_features.py --data data_v2 --out data_v2 && python train.py --version v2 --data data_v2 --select ttff --min-precision 0.85 --early-weight 5 --extras`.
+Results: `ml/reports/results-v2.json`; v1 on the same data: `ml/reports/ttff-v1-on-data_v2.json`.
+
+### Results (v2 test split: 40 incident and 40 noise scenarios)
+
+| | v1 | **v2** | Rule (`err_60 > 5`) |
+|---|---|---|---|
+| TTFF median | 1.5 s | **0.9 s** | 0.5 s |
+| TTFF p95 | 63.3 s | **59.9 s** | 29.6 s |
+| Incidents never flagged | 2 / 40 | **0 / 40** | 0 / 40 |
+| False-page rate | 78% | **45%** | 92.5% |
+| Row precision / recall | 0.92 / 0.83 | **0.98 / 0.97** | 0.54 / 0.99 |
+| Grid: median TTFF / cells never flagged | never / 16 of 24 | **4.0 s / 11 of 24** | 1.6 s / 0 of 24 |
+| Fresh seed 2 (80+80 scenarios): TTFF median / p95 / false pages | – | 2.0 s / 60.2 s / 67% | 0.0 s / 5.3 s / 100% |
+
+By type (v2 test, median / p95 TTFF): outage cascade 0.5 / 1.5 s, incident amid noise 0.7 / 2.8 s, single-service
+failure 1.6 / 13.1 s, **slow burn 46 / 175 s** (rule: 0.0 / 45.7 s, because in a noisy system the rule is
+already firing when the slow burn begins; that is not detection, it is the 92.5% false-page rate).
+
+On the grid v2 pages within 0.5–4 s whenever enough errors arrive (7–20 requests/s, or warm history),
+against 0.2–3 s for the rule. It never pages a service that fails at **1 request/s** within the 40 s window,
+warm or cold. The rule needs 4–7 s for those (100% failing) and 21–32 s (30% failing).
+
+### Against the bar fixed before training
+
+| Criterion | Result | Met |
+|---|---|---|
+| TTFF median ≤ rule + 3 s (test; grid) | 0.9 vs 0.5 s; 4.0 vs 1.6 s | yes; yes |
+| TTFF p95 ≤ 10 s (test; grid) | 59.9 s; never | **no; no** (the rule fails this too: 29.6 s; 26.2 s) |
+| False-page rate ≤ ½ the rule's | 45% vs 92.5% (test); 67% vs 100% (fresh seed) | test yes, **fresh seed no** |
+| Row precision ≥ 0.85 | 0.98 | yes |
+
+**Not met.** As agreed, `model-v1` stays the served model (`MODEL_VERSION=v1`, detector
+`ML_FEATURE_SCHEMA_VERSION=1`) and `DETECTOR_MODE` stays `rule`.
+
+### Why it fell short, as far as the evidence shows
+
+1. **Low-rate failures look like noise for the first 40 s.** One error a second from one service is
+   inside the range the data labels as a noisy service (0.3–1.2 errors/s). Only time separates them.
+   The rule pages them because it pages almost everything.
+2. **Slow burns are slow by construction:** they start at 0.05 errors/s. Every candidate's validation
+   p95 (40–58 s) was set by the two or three slowest slow burns.
+3. **The selection metric was a poor proxy.** Because p95 was dominated by slow burns, selection
+   ignored low-rate services. The first v2 iteration (half the data, 20 validation scenarios per class)
+   happened to score better on the grid (2 cells never flagged, median 1.9 s; its own, smaller test
+   split gave p95 35 s and 65% false pages, not comparable with the table above). It was not brought
+   back after seeing those numbers, because that would be choosing on the test set. Three rounds were run in total (the plan allowed the first plus two).
+4. **One flagged row is one page.** Most of v2's false pages are 1–2 isolated flags in an otherwise
+   quiet scenario. A detector that pages on two flags within a few seconds would remove most of them. That is a
+   detector policy change, not in this chunk's scope.
+
+What would likely work next (not done): select on the grid and per-type TTFF together rather than one p95;
+or the hybrid the plan mentions, where the rule pages at once and the model only suppresses or confirms
+(v2's 0.98 row precision suits that role far better than paging on its own).

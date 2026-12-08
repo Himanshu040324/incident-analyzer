@@ -14,7 +14,6 @@ from fastapi import FastAPI, HTTPException
 from threadpoolctl import threadpool_limits
 from pydantic import BaseModel, Field
 
-from features import SCHEMA_VERSION
 from serving.scorer import Scorer
 
 MAX_BATCH = 1000
@@ -54,7 +53,7 @@ def create_app(scorer: Scorer | None = None) -> FastAPI:
     @app.get("/healthz")
     def healthz():
         s = get_scorer()
-        return {"status": "ok", "modelVersion": s.version, "featureSchemaVersion": SCHEMA_VERSION, "threshold": s.threshold}
+        return {"status": "ok", "modelVersion": s.version, "featureSchemaVersion": s.schema, "threshold": s.threshold}
 
     @app.get("/stats")
     def stats():
@@ -62,9 +61,11 @@ def create_app(scorer: Scorer | None = None) -> FastAPI:
 
     @app.post("/predict")
     def predict(req: PredictRequest):
-        if req.featureSchemaVersion is not None and req.featureSchemaVersion != SCHEMA_VERSION:
-            raise HTTPException(409, f"feature schema mismatch: service is {SCHEMA_VERSION}, caller sent {req.featureSchemaVersion}")
+        # The caller sends raw logs; the schema it names is the one it expects the SERVED MODEL
+        # to use (ML_FEATURE_SCHEMA_VERSION on the detector), so a model swap is never silent.
         s = get_scorer()
+        if req.featureSchemaVersion is not None and req.featureSchemaVersion != s.schema:
+            raise HTTPException(409, f"feature schema mismatch: served model uses {s.schema}, caller sent {req.featureSchemaVersion}")
         return {"modelVersion": s.version, "predictions": s.observe([l.model_dump() for l in req.logs])}
 
     return app

@@ -1,6 +1,15 @@
 // Generates the labeled dataset for the incident classifier.
 //
 //   node dataset.js [--seed=1] [--per-type=24] [--duration-s=480] [--out=../ml/data]
+//                   [--interval-ms=50-800] [--cold-start-share=0.3] [--noise-scale=0-1] [--message-variety]
+//
+// --interval-ms      request interval range, drawn log-uniformly per scenario (default 300-800,
+//                    uniform, as in v1). 50 ms = 20 requests/s, faster than the live simulator.
+// --cold-start-share share of scenarios whose event starts in the first 30 s of traffic, when
+//                    no service has a history yet (default 0, as in v1).
+// --noise-scale      background ERROR/WARN rate multiplier range, drawn per scenario (default 1,
+//                    as in v1 and the live simulator; 0 = no background errors at all).
+// --message-variety  1-3 distinct messages for every injected event (default off, as in v1).
 //
 // Writes train.jsonl, val.jsonl, test.jsonl and manifest.json. One JSON log per line, every
 // level included (the classifier's features need WARN/INFO context too); only ERROR and
@@ -55,7 +64,7 @@ function summarise(logs) {
   return s;
 }
 
-function generateDataset({ seed = 1, perType = 24, durationMs = 480_000, topology, onScenario }) {
+function generateDataset({ seed = 1, perType = 24, durationMs = 480_000, topology, onScenario, intervalRange = null, coldStartShare = 0, noiseScaleRange = null, messageVariety = false }) {
   const plan = planScenarios({ seed, perType });
   const split = assignSplits(plan, createRng(childSeed(seed, 424242)));
   const manifestScenarios = [];
@@ -68,6 +77,10 @@ function generateDataset({ seed = 1, perType = 24, durationMs = 480_000, topolog
       topology,
       startMs: EPOCH_MS + p.index * SCENARIO_SPACING_MS,
       durationMs,
+      intervalRange,
+      coldStartShare,
+      noiseScaleRange,
+      messageVariety,
     });
     const entry = {
       id: scenario.id,
@@ -75,6 +88,9 @@ function generateDataset({ seed = 1, perType = 24, durationMs = 480_000, topolog
       isIncidentType: INCIDENT_TYPES.includes(scenario.type),
       split: split.get(scenario.id),
       event: scenario.event,
+      intervalMs: scenario.intervalMs,
+      coldStart: scenario.coldStart,
+      noiseScale: scenario.noiseScale,
       ...summarise(logs),
     };
     manifestScenarios.push(entry);
@@ -106,6 +122,15 @@ function main() {
   const durationMs = Number(args["duration-s"] || 480) * 1000;
   if (!(perType >= 3)) throw new Error("--per-type must be at least 3 so every split gets every scenario type");
   if (!(durationMs >= 420_000)) throw new Error("--duration-s must be at least 420 (warm-up, the longest event, and a tail)");
+  const intervalRange = args["interval-ms"] ? String(args["interval-ms"]).split("-").map(Number) : null;
+  if (intervalRange && !(intervalRange.length === 2 && intervalRange[0] >= 10 && intervalRange[1] >= intervalRange[0]))
+    throw new Error("--interval-ms must be LO-HI with 10 <= LO <= HI, e.g. 50-800");
+  const coldStartShare = Number(args["cold-start-share"] || 0);
+  if (!(coldStartShare >= 0 && coldStartShare <= 1)) throw new Error("--cold-start-share must be between 0 and 1");
+  const noiseScaleRange = args["noise-scale"] ? String(args["noise-scale"]).split("-").map(Number) : null;
+  if (noiseScaleRange && !(noiseScaleRange.length === 2 && noiseScaleRange[0] >= 0 && noiseScaleRange[1] >= noiseScaleRange[0]))
+    throw new Error("--noise-scale must be LO-HI with 0 <= LO <= HI, e.g. 0-1");
+  const messageVariety = Boolean(args["message-variety"]);
   const outDir = path.resolve(args.out || path.join(__dirname, "../ml/data"));
   const topology = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../topology.json"), "utf8"));
 
@@ -118,6 +143,10 @@ function main() {
     perType,
     durationMs,
     topology,
+    intervalRange,
+    coldStartShare,
+    noiseScaleRange,
+    messageVariety,
     onScenario: (entry, logs) => fs.writeSync(fds[entry.split], logs.map((l) => JSON.stringify(l)).join("\n") + "\n"),
   });
   for (const fd of Object.values(fds)) fs.closeSync(fd);
@@ -127,6 +156,10 @@ function main() {
     seed,
     perType,
     durationMs,
+    intervalRange: intervalRange ?? [300, 800],
+    coldStartShare,
+    noiseScaleRange: noiseScaleRange ?? [1, 1],
+    messageVariety,
     note: "Synthetic labels from the simulator. Split by scenario. Only ERROR/CRITICAL rows are labeled.",
     totals: totals(scenarios),
     scenarios,

@@ -64,7 +64,7 @@ Run: simulator with chaos on `payment-service` (40 s, 150 ms between requests), 
 | Model only | 0 |
 | Model unavailable | 6 (start-up) |
 
-The rule flags 95 % of the errors; the model flags 30 %. The model is not "more precise here": most of the chaos errors it declined to flag were real, because the model **detects an outage much later than the rule**. `ml/detection_delay.py` isolates this (healthy traffic, then every request fails for 40 s):
+The rule flags 95 % of the errors; the model flags 30 %. The model is not "more precise here": most of the chaos errors it declined to flag were real, because the model **detects an outage much later than the rule**. A synthetic probe isolates this (healthy traffic, then every request fails for 40 s; now the grid in `ml/ttff.py`):
 
 | Warm-up | Requests/s | Model flags after | Rule flags after |
 |---|---|---|---|
@@ -74,3 +74,5 @@ The rule flags 95 % of the errors; the model flags 30 %. The model is not "more 
 | 300 s | 6.7 | 7 s | 0.8 s |
 
 Two causes, both visible in the features: the "rate vs the service's own history" signal needs history to be meaningful (the baseline includes the outage itself within a minute), and the training scenarios have a lower request rate than the live simulator, so the model has not seen 400 errors a minute. The per-row recall of 0.99 in `docs/ml-evaluation.md` counts every row of a burst, so it hides that the *first* flagged row comes late. **Not fixed in this chunk.** Until it is (follow-up items 16–17 in the plan), keep `DETECTOR_MODE=rule`, or use `shadow` only to gather data; `ml` mode would delay real pages.
+
+**Update (Chunk 16a):** a retrained `model-v2` (wider request rates, cold starts, quiet backgrounds, cold-start features, selected on time to first flag) pages fast services within 0.5–4 s and cuts false pages from 78% to 45% of noise scenarios, but still never pages a service failing at 1 request/s within 40 s and misses the bar set in advance. `v1` remains the served model. Details: [ml-evaluation.md, v2 section](ml-evaluation.md#v2-time-to-first-flag-chunk-16a-2026-12-09).

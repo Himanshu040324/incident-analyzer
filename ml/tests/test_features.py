@@ -134,3 +134,30 @@ def test_trace_services_counts_distinct_services_but_trace_count_counts_errors()
     rows = run([log(0, service="a", trace="T"), log(1, service="a", trace="T"), log(2, service="b", trace="T")])
     assert [r["trace_err_services"] for r in rows] == [1, 1, 2]
     assert [r["trace_err_count"] for r in rows] == [1, 2, 3]
+
+
+# ---- schema 2: cold-start features ---------------------------------------------------------
+
+def test_short_windows_count_errors_and_error_share_in_the_last_5_and_10_s():
+    logs = [log(0, level="INFO"), log(1, level="INFO"), log(2), log(6), log(9, level="INFO"), log(10)]
+    last = run(logs)[-1]  # at t=10: window [5,10] has errors at 6,10 and INFO at 9; [0,10] has everything
+    assert last["err_5"] == 2 and last["err_rate_5"] == pytest.approx(2 / 3)
+    assert last["err_10"] == 3 and last["err_rate_10"] == pytest.approx(3 / 6)
+
+
+def test_short_windows_are_per_service():
+    rows = run([log(0, service="a"), log(1, service="a"), log(2, service="b")])
+    assert rows[-1]["err_5"] == 1 and rows[-1]["err_rate_5"] == 1.0
+
+
+def test_history_s_counts_from_the_services_first_log_and_is_capped():
+    rows = run([log(0, level="INFO"), log(42), log(10_000)])
+    assert rows[0]["history_s"] == 42
+    assert rows[1]["history_s"] == 300  # capped: training never sees longer histories
+
+
+def test_schema_1_features_are_still_the_first_columns_in_the_same_order():
+    from features import COLD_START_FEATURES, NUMERIC_FEATURES_V1
+
+    assert NUMERIC_FEATURES[: len(NUMERIC_FEATURES_V1)] == NUMERIC_FEATURES_V1
+    assert NUMERIC_FEATURES[len(NUMERIC_FEATURES_V1) :] == COLD_START_FEATURES

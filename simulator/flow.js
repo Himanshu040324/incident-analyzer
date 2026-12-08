@@ -26,17 +26,20 @@ function createGraph(definition) {
   return { services, deps, reaches };
 }
 
-function baselineLevel(rng) {
+// Level of a healthy request step. noiseScale multiplies the background ERROR (5%) and WARN
+// (15%) rates: 1 is the live simulator's normal, 0 a system with no background errors at all.
+// Exactly one random number is drawn either way.
+function baselineLevel(rng, noiseScale = 1) {
   const r = rng();
-  if (r < 0.05) return "ERROR";
-  if (r < 0.2) return "WARN";
+  if (r < 0.05 * noiseScale) return "ERROR";
+  if (r < 0.2 * noiseScale) return "WARN";
   return "INFO";
 }
 
 // chaos: null, or { root } meaning `root` is currently broken.
 // Returns [{ service, level, cascadeFrom }] in emit order (callee before caller).
 // cascadeFrom is the failed callee that caused this service's error, else null.
-function planRequest(graph, rng, chaos = null) {
+function planRequest(graph, rng, chaos = null, noiseScale = 1) {
   // 1. entry point
   let entryPool = graph.services;
   if (chaos) entryPool = graph.services.filter((s) => graph.reaches(s, chaos.root));
@@ -75,7 +78,7 @@ function planRequest(graph, rng, chaos = null) {
       level = "ERROR"; // failed because the service it calls failed
       cascadeFrom = calleeFailed;
     } else {
-      level = baselineLevel(rng);
+      level = baselineLevel(rng, noiseScale);
     }
 
     plan.push({ service, level, cascadeFrom });

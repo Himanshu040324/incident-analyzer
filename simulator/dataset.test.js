@@ -115,3 +115,23 @@ test("CLI refuses settings that would break the split", () => {
   assert.throws(() => execFileSync(process.execPath, [path.join(__dirname, "dataset.js"), "--per-type=2", "--out=" + os.tmpdir()], { stdio: "pipe" }));
   assert.throws(() => execFileSync(process.execPath, [path.join(__dirname, "dataset.js"), "--duration-s=100", "--out=" + os.tmpdir()], { stdio: "pipe" }));
 });
+
+test("CLI: --interval-ms and --cold-start-share reach the manifest; bad values are refused", () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "ds-v2-"));
+  try {
+    execFileSync(process.execPath, [path.join(__dirname, "dataset.js"), "--per-type=3", "--interval-ms=50-200", "--cold-start-share=0.5", "--noise-scale=0-0.5", "--message-variety", "--out=" + out], { stdio: "pipe" });
+    const m = JSON.parse(fs.readFileSync(path.join(out, "manifest.json"), "utf8"));
+    assert.deepEqual(m.intervalRange, [50, 200]);
+    assert.equal(m.coldStartShare, 0.5);
+    assert.deepEqual(m.noiseScaleRange, [0, 0.5]);
+    assert.equal(m.messageVariety, true);
+    assert.ok(m.scenarios.every((s) => s.noiseScale >= 0 && s.noiseScale <= 0.5));
+    assert.ok(m.scenarios.every((s) => s.intervalMs >= 50 && s.intervalMs <= 200));
+    assert.ok(m.scenarios.some((s) => s.coldStart) && m.scenarios.some((s) => !s.coldStart));
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+  for (const bad of ["--interval-ms=800-50", "--interval-ms=abc", "--cold-start-share=2", "--noise-scale=1-0"]) {
+    assert.throws(() => execFileSync(process.execPath, [path.join(__dirname, "dataset.js"), "--per-type=3", bad, "--out=" + os.tmpdir()], { stdio: "pipe" }), bad);
+  }
+});

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from features import NUMERIC_FEATURES, FeatureExtractor
+from features import NUMERIC_FEATURES, NUMERIC_FEATURES_V1, FeatureExtractor
 from serving.app import create_app
 from serving.scorer import SchemaMismatch, Scorer
 
@@ -22,7 +22,7 @@ class FakeModel:
 def meta(**over):
     m = {
         "modelVersion": "t1",
-        "featureSchemaVersion": 1,
+        "featureSchemaVersion": 2,
         "features": list(NUMERIC_FEATURES),
         "threshold": 0.5,
         "reference": {c: 0.0 for c in NUMERIC_FEATURES},
@@ -97,7 +97,18 @@ def test_unflagged_errors_skip_the_explanation():
 
 def test_schema_version_mismatch_is_rejected_at_load():
     with pytest.raises(SchemaMismatch):
-        Scorer(FakeModel(), meta(featureSchemaVersion=2))
+        Scorer(FakeModel(), meta(featureSchemaVersion=99))
+
+
+def test_schema_1_model_still_loads_with_its_own_feature_list():
+    s = Scorer(FakeModel(), meta(featureSchemaVersion=1, features=list(NUMERIC_FEATURES_V1)))
+    assert s.schema == 1 and s.features == list(NUMERIC_FEATURES_V1)
+    assert s.observe([log(0)])[0]["probability"] >= 0
+
+
+def test_schema_1_label_with_schema_2_features_is_rejected():
+    with pytest.raises(SchemaMismatch):
+        Scorer(FakeModel(), meta(featureSchemaVersion=1, features=list(NUMERIC_FEATURES)))
 
 
 def test_changed_feature_list_is_rejected_at_load():
@@ -141,7 +152,7 @@ def client(**over):
 
 def test_http_predict_roundtrip():
     c = client()
-    r = c.post("/predict", json={"featureSchemaVersion": 1, "logs": [log(0, "INFO"), log(1)]})
+    r = c.post("/predict", json={"featureSchemaVersion": 2, "logs": [log(0, "INFO"), log(1)]})
     assert r.status_code == 200
     body = r.json()
     assert body["modelVersion"] == "t1" and body["predictions"][0] is None and body["predictions"][1]["probability"] >= 0
@@ -150,6 +161,14 @@ def test_http_predict_roundtrip():
 def test_http_rejects_schema_mismatch_from_the_caller():
     r = client().post("/predict", json={"featureSchemaVersion": 99, "logs": [log(0)]})
     assert r.status_code == 409
+
+
+def test_http_schema_check_is_against_the_served_model():
+    v1 = TestClient(create_app(Scorer(FakeModel(), meta(featureSchemaVersion=1, features=list(NUMERIC_FEATURES_V1)))))
+    assert v1.post("/predict", json={"featureSchemaVersion": 1, "logs": [log(0)]}).status_code == 200
+    assert v1.post("/predict", json={"featureSchemaVersion": 2, "logs": [log(0)]}).status_code == 409
+    assert v1.get("/healthz").json()["featureSchemaVersion"] == 1
+    assert client().post("/predict", json={"featureSchemaVersion": 1, "logs": [log(0)]}).status_code == 409
 
 
 def test_http_rejects_malformed_log():
