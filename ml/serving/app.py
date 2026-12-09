@@ -12,6 +12,7 @@ therefore turns healthy only once the model is warm.
 """
 import logging
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -34,6 +35,25 @@ class Log(BaseModel):
     traceId: str | None = None
 
 
+_thread = threading.local()
+
+
+def _limit_this_thread():
+    """One thread per native library, for the CALLING thread.
+
+    OpenMP's thread count is per thread, and FastAPI runs sync endpoints on a pool of worker
+    threads, so a limit set once at start-up never reaches the threads that score (CI caught
+    this: 4 threads on a 4-CPU runner). Each worker applies it once; the image's OMP_NUM_THREADS=1
+    covers every thread as well.
+    """
+    if not getattr(_thread, "limiter", None):
+        _thread.limiter = threadpool_limits(1)
+
+
+def _native_threads() -> int:
+    return max((i["num_threads"] for i in threadpool_info()), default=1)
+
+
 class PredictRequest(BaseModel):
     featureSchemaVersion: int | None = None
     logs: list[Log] = Field(max_length=MAX_BATCH)
@@ -42,15 +62,13 @@ class PredictRequest(BaseModel):
 def create_app(scorer: Scorer | None = None) -> FastAPI:
     # One request scores a handful of rows: one thread per native library. On a 12-CPU host the
     # default (one thread per CPU, OpenMP and OpenBLAS each) cost ~150 ms per call under load and
-    # 300% CPU, enough to time out the detector (plan item 33). A limit only reaches libraries
-    # that are already loaded, so it is applied again after the model is loaded (lifespan), and
-    # the Docker image also sets OMP_NUM_THREADS / OPENBLAS_NUM_THREADS before anything loads.
-    state = {"scorer": scorer, "warmup_ms": None, "limits": threadpool_limits(1)}
+    # 300% CPU, enough to time out the detector (plan item 33). See _limit_this_thread.
+    state = {"scorer": scorer, "warmup_ms": None}
 
     @asynccontextmanager
     async def lifespan(_app):
         s = get_scorer()  # fail at startup, not on the first request, if the model and code disagree
-        state["limits"] = threadpool_limits(1)  # now the model's native libraries are loaded too
+        _limit_this_thread()  # the start-up thread runs the warm-up
         state["warmup_ms"] = round(s.warm_up(), 1)
         logging.getLogger("uvicorn.error").info("model %s warm in %.0f ms", s.version, state["warmup_ms"])
         yield
@@ -66,7 +84,8 @@ def create_app(scorer: Scorer | None = None) -> FastAPI:
     @app.get("/healthz")
     def healthz():
         s = get_scorer()
-        threads = max((i["num_threads"] for i in threadpool_info()), default=1)
+        _limit_this_thread()
+        threads = _native_threads()  # as a request thread sees it
         return {"status": "ok", "modelVersion": s.version, "featureSchemaVersion": s.schema, "threshold": s.threshold, "warmupMs": state["warmup_ms"], "nativeThreads": threads}
 
     @app.get("/stats")
@@ -80,6 +99,7 @@ def create_app(scorer: Scorer | None = None) -> FastAPI:
         s = get_scorer()
         if req.featureSchemaVersion is not None and req.featureSchemaVersion != s.schema:
             raise HTTPException(409, f"feature schema mismatch: served model uses {s.schema}, caller sent {req.featureSchemaVersion}")
+        _limit_this_thread()
         started = time.perf_counter()
         predictions = s.observe([l.model_dump() for l in req.logs])
         ms = (time.perf_counter() - started) * 1000

@@ -215,5 +215,22 @@ def test_app_warms_the_model_before_serving():
 @pytest.mark.skipif(not (MODELS / "model-v1.joblib").exists(), reason="trained model not present")
 def test_native_libraries_run_single_threaded_after_the_model_is_loaded():
     """Plan item 33: one thread per CPU per call made the service slow and CPU-hungry under load."""
+    import threading
+
+    from threadpoolctl import threadpool_info
+
     with TestClient(create_app()) as c:  # no scorer given: the lifespan loads the real model
         assert c.get("/healthz").json()["nativeThreads"] == 1
+        # and on a thread that the app never touched, scoring through /predict limits that thread too
+        seen = {}
+
+        def worker():
+            from serving import app as app_module
+
+            app_module._limit_this_thread()
+            seen["threads"] = max(i["num_threads"] for i in threadpool_info())
+
+        t = threading.Thread(target=worker)
+        t.start()
+        t.join()
+        assert seen["threads"] == 1
