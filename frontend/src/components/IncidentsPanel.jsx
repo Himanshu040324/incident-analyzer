@@ -31,8 +31,9 @@ const SEVERITY_STYLES = {
   },
 };
 
-export default function IncidentsPanel({ onSelect }) {
-  const [incidents, setIncidents] = useState([]);
+export default function IncidentsPanel({ onSelect, hiddenIds }) {
+  const [all, setIncidents] = useState([]);
+  const incidents = hiddenIds?.size ? all.filter((inc) => !hiddenIds.has(inc._id)) : all;
   const [state, setState] = useState("loading"); // loading | ready | error
   const [attempt, setAttempt] = useState(0);
 

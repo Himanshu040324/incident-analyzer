@@ -1,4 +1,7 @@
+import { useSocketConnected } from "../socket";
+
 export default function AppHeader() {
+  const connected = useSocketConnected();
   return (
     <header className="h-14 shrink-0 border-b border-border bg-surface">
       <div className="flex h-full items-center justify-between px-5">
@@ -35,14 +38,14 @@ export default function AppHeader() {
         </div>
 
         {/* Connection status */}
-        <div className="flex items-center gap-2 text-xs text-secondary">
+        <div className="flex items-center gap-2 text-xs text-secondary" role="status">
           <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-40" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-success" />
+            {connected && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-40" />}
+            <span className={`relative inline-flex h-2 w-2 rounded-full ${connected ? "bg-success" : "bg-error"}`} />
           </span>
 
           <span className="hidden sm:inline">
-            Connected
+            {connected ? "Connected" : "Disconnected"}
           </span>
         </div>
       </div>

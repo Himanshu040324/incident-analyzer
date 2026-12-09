@@ -8,6 +8,11 @@ import AppHeader from "./components/AppHeader";
 export default function App() {
   const [searchResults, setSearchResults] = useState(null);
   const [selectedIncident, setSelectedIncident] = useState(null);
+  // incidents acknowledged/resolved in this session leave the "Active Incidents" list at once
+  const [notOpen, setNotOpen] = useState(() => new Set());
+  const onStatusChange = (id, status) => {
+    if (status !== "open") setNotOpen((prev) => new Set(prev).add(id));
+  };
 
   return (
     <div className="flex h-screen max-h-screen min-h-0 flex-col overflow-hidden bg-app">
@@ -156,7 +161,7 @@ export default function App() {
 
             {/* Incidents */}
             <div className="min-h-0 flex-1 overflow-hidden">
-              <IncidentsPanel onSelect={setSelectedIncident} />
+              <IncidentsPanel onSelect={setSelectedIncident} hiddenIds={notOpen} />
             </div>
           </section>
         </div>
@@ -167,6 +172,7 @@ export default function App() {
         key={selectedIncident?._id ?? "none"}
         incident={selectedIncident}
         onClose={() => setSelectedIncident(null)}
+        onStatusChange={onStatusChange}
       />
     </div>
   );

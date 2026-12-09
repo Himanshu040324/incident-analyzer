@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { socket } from "../socket";
+import { socket, useSocketConnected } from "../socket";
 
 const LEVEL_STYLES = {
   ERROR: "text-error",
@@ -10,6 +10,7 @@ const LEVEL_STYLES = {
 
 export default function LogFeed() {
   const [logs, setLogs] = useState([]);
+  const connected = useSocketConnected();
   const feedRef = useRef(null);
 
   useEffect(() => {
@@ -42,10 +43,10 @@ export default function LogFeed() {
 
         <div className="flex items-center gap-2 text-[11px] text-muted">
           <span className="relative flex h-1.5 w-1.5">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-40" />
-            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-success" />
+            {connected && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-40" />}
+            <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${connected ? "bg-success" : "bg-error"}`} />
           </span>
-          Live
+          {connected ? "Live" : "Paused"}
         </div>
       </div>
 

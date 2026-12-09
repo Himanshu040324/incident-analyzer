@@ -300,13 +300,15 @@ Things found along the way that are **not done yet**. Tick them off when fixed.
 | 23 | [ ] Docker recreate wiped old dev ES/Kafka data (no volumes for them); `logs.raw` partitions had to be raised by hand in an old volume | Surprising data loss in dev; add named volumes if retention matters | Optional |
 | 24 | [ ] Port 8000 is occupied on the dev machine by an unknown process; ML service uses 8100, Zookeeper `ruok` needed whitelisting | Environment quirks to know when debugging | Documented |
 | 25 | [ ] Benchmark results vary up to 10x between identical runs; one 2,000/s run stalled the producer and counted 200 duplicate docs | Numbers are only indicative; cause (3.9 GB Docker memory, GC?) not isolated; producer is not idempotent | Rerun on a bigger machine; enable idempotent producer |
-| 26 | [ ] `DETECTOR_MODE=ml` probe was served by the rule fallback (ML first call exceeded 300 ms in the container; model flagged nothing on cold bursts) | The ML detector time-to-incident has not been measured; container warm-up needs a startup self-test call | With items 16-17 |
+| 26 | [x] (chunk 16b: start-up warm-up on a throwaway scorer + detector /healthz check; first predict 578 ms -> 21-62 ms; live TTFF measured, 20 outages: rule 0.8 s / 3.4 s, v1 5.2 s / 20.4 s, v2 3.0 s / 21.6 s median/p95; see docs/ml-serving.md) `DETECTOR_MODE=ml` probe was served by the rule fallback (ML first call exceeded 300 ms in the container; model flagged nothing on cold bursts) | The ML detector time-to-incident has not been measured; container warm-up needs a startup self-test call | With items 16-17 |
 | 27 | [ ] Demo GIF/video, final review pass, live root-cause accuracy re-measure (item 10) not done | Remaining Phase 9 / 14 items | Next session |
-| 28 | [ ] Dashboard incident list doesn't refresh after acknowledge/resolve; API key bundled in frontend | UX/auth gap | Later |
+| 28 | [~] (chunk 17: list now drops acknowledged/resolved incidents at once; API key still bundled) Dashboard incident list doesn't refresh after acknowledge/resolve; API key bundled in frontend | UX/auth gap | Later |
 | 29 | [ ] API rate limit (300/min/IP) throttles pollers such as the probe tool | Load tools must poll slowly or raise `RATE_LIMIT_MAX` | Documented |
-| 30 | [ ] New dashboard buttons (acknowledge/resolve, feedback) and loading/error states were built and linted but never clicked in a browser; ES bulk timings and a 3-indexer benchmark not measured | UI behaviour unverified; benchmark incomplete | Next session |
+| 30 | [~] (chunk 17: UI part done, 13/13 browser checks in headless Edge: list, drawer, ML confidence, acknowledge, resolve, 409 across two tabs, feedback both ways, API-down error state, Retry, reconnect; found and fixed a stale dashboard image and a hard-coded "Connected"/"Live" indicator. ES bulk timings and 3-indexer benchmark still open) New dashboard buttons (acknowledge/resolve, feedback) and loading/error states were built and linted but never clicked in a browser; ES bulk timings and a 3-indexer benchmark not measured | UI behaviour unverified; benchmark incomplete | Next session |
 | 31 | [ ] Overlapping outages (a second failure within the 60 s linking window) mix into one graph and wreck the ranking (live 3/8) | The realistic hard case is unsolved; needs an incident-grouping step before ranking | Future |
 | 32 | [ ] Live root-cause check is only 7 runs | No usable confidence interval; rerun with 50+ runs | Future |
+| 33 | [ ] Under full-stack load the ML call sometimes exceeds 300 ms three times in a row and the breaker gives the rule 10 s (61-148 errors per 20-outage run); service alone: p99 82 ms | ML answers are missing exactly during busy outages | Tune `ML_TIMEOUT_MS`/breaker on a bigger machine |
+| 34 | [ ] `docker compose up -d` reuses stale images; restarting only the detector resets `ml` to the shell's `MODEL_VERSION` | Both bit during chunk 17/16b; documented in docs/docker.md | Documented |
 
 
 ---
@@ -350,6 +352,8 @@ Each chunk ends green (lint + tests) and with one commit. Docker is needed only 
 6. `docs/ml-serving.md` gets the live table. The **default `DETECTOR_MODE` changes only if the live numbers meet the 16a bar**; otherwise it stays `rule` and the README says why.
 - Tick items 16, 17, 26 (`[x]` or `[~]` with the measured limit).
 
+> **Status (16b, 2026-12-09):** done. Warm-up fixed (first call 578 -> 21-62 ms); live TTFF measured for v1 and v2 (neither near the rule); defaults unchanged.
+
 ### Chunk 17: browser check of the dashboard  *(S, **Docker ON**, same session as 16b; item 30)*
 I drive the dashboard with a headless Playwright script kept in the scratchpad (not committed), taking screenshots of each step:
 1. Incident list loads; open an incident drawer; ML confidence shows (shadow mode on).
@@ -359,6 +363,8 @@ I drive the dashboard with a headless Playwright script kept in the scratchpad (
 5. Fix small bugs found (include item 28, "list doesn't refresh after acknowledge/resolve", if it is a few lines). Anything bigger becomes a new open item, not a fix.
 6. You then click the same five steps yourself (about 5 minutes) to confirm by eye.
 - Tick item 30 (UI part). ES bulk timings / 3-indexer benchmark stay open unless time is left.
+
+> **Status (17, 2026-12-09):** done, 13/13 checks. Fixed: stale dashboard image (rebuilt), list refresh (item 28), real connection indicator. Item 30's benchmark part stays open.
 
 ### Chunk 18: final polish  *(M, **Docker ON**; items 27, Phase 9)*
 1. **Demo:** a 60–90 s recording (Playwright video of the dashboard with a scripted chaos run: an incident appears, the graph shows the root cause, ML confidence shown), converted to GIF with ffmpeg, saved under `docs/media/`, linked in the README. If ffmpeg isn't installed, commit the `.webm` and link it.

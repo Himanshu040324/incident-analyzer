@@ -32,7 +32,7 @@ const SEVERITY_STYLES = {
   },
 };
 
-export default function IncidentDrawer({ incident, onClose }) {
+export default function IncidentDrawer({ incident, onClose, onStatusChange }) {
   const [detail, setDetail] = useState(null);
   const [showGraph, setShowGraph] = useState(false);
   const [detailError, setDetailError] = useState(false);
@@ -50,6 +50,7 @@ export default function IncidentDrawer({ incident, onClose }) {
         { headers: { "x-api-key": API_KEY } },
       );
       setStatus(res.data.status);
+      onStatusChange?.(incident._id, res.data.status);
     } catch (err) {
       setActionError(
         err.response?.status === 401
