@@ -79,6 +79,7 @@ async function run() {
   await consumer.subscribe({ topic: config.kafka.topic, fromBeginning: config.kafka.detectorFromBeginning });
 
   logger.info(`Detector mode: ${config.detector.mode}${mlClient ? ` (ML service ${config.ml.url}, timeout ${config.ml.timeoutMs} ms)` : ""}`);
+  if (mlClient) await mlClient.warmUp(); // never throws; see mlClient.js
   logger.info(
     `Anomaly detector watching for >${config.detector.errorThreshold} errors / ${config.detector.windowMs / 1000}s per service`,
   );

@@ -82,7 +82,29 @@ function createMlClient({
     }
   }
 
-  return { observe, predict, stats };
+  // Startup check: one GET /healthz with a generous timeout. It opens the connection (DNS, TCP,
+  // fetch's own first-use cost) before the first real predict, reports which model is served,
+  // and warns early about a schema mismatch. It sends no logs, so the service's stream state is
+  // untouched, and it never throws: a missing service only means the rule answers for now.
+  async function warmUp({ timeoutMs: warmTimeoutMs = 5000 } = {}) {
+    const started = now();
+    try {
+      const res = await fetchImpl(`${url}/healthz`, { signal: AbortSignal.timeout(warmTimeoutMs) });
+      const body = res.ok ? await res.json() : {};
+      const result = { ok: res.ok, ms: now() - started, modelVersion: body.modelVersion ?? null, featureSchemaVersion: body.featureSchemaVersion ?? null, serviceWarmupMs: body.warmupMs ?? null };
+      if (result.ok && result.featureSchemaVersion !== null && result.featureSchemaVersion !== featureSchemaVersion) {
+        logger?.error({ served: result.featureSchemaVersion, expected: featureSchemaVersion }, "ML service serves a different feature schema; every prediction will be refused (set ML_FEATURE_SCHEMA_VERSION)");
+      } else {
+        logger?.info(result, "ML service warm-up");
+      }
+      return result;
+    } catch (err) {
+      logger?.warn({ err: err.message }, "ML service not reachable at startup; the rule answers until it is");
+      return { ok: false, ms: now() - started, error: err.message };
+    }
+  }
+
+  return { observe, predict, warmUp, stats };
 }
 
 module.exports = { createMlClient };

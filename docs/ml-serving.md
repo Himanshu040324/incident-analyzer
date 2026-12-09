@@ -76,3 +76,42 @@ The rule flags 95 % of the errors; the model flags 30 %. The model is not "more 
 Two causes, both visible in the features: the "rate vs the service's own history" signal needs history to be meaningful (the baseline includes the outage itself within a minute), and the training scenarios have a lower request rate than the live simulator, so the model has not seen 400 errors a minute. The per-row recall of 0.99 in `docs/ml-evaluation.md` counts every row of a burst, so it hides that the *first* flagged row comes late. **Not fixed in this chunk.** Until it is (follow-up items 16–17 in the plan), keep `DETECTOR_MODE=rule`, or use `shadow` only to gather data; `ml` mode would delay real pages.
 
 **Update (Chunk 16a):** a retrained `model-v2` (wider request rates, cold starts, quiet backgrounds, cold-start features, selected on time to first flag) pages fast services within 0.5–4 s and cuts false pages from 78% to 45% of noise scenarios, but still never pages a service failing at 1 request/s within 40 s and misses the bar set in advance. `v1` remains the served model. Details: [ml-evaluation.md, v2 section](ml-evaluation.md#v2-time-to-first-flag-chunk-16a-2026-12-09).
+
+## Warm-up and the live re-run (Chunk 16b, 2026-12-09)
+
+**Warm-up.** In a fresh container the first `/predict` took ~580 ms (sklearn and pandas initialise lazily), so the
+detector's 300 ms timeout made the rule answer the first requests (item 26). Now:
+
+- the service scores a synthetic burst on a **throwaway scorer** during start-up (`Scorer.warm_up`), before it accepts
+  connections; live feature history and `/stats` are untouched (tested). `/healthz` reports `warmupMs`.
+- the detector calls `GET /healthz` once at start-up (`mlClient.warmUp`): it opens the connection, logs which model
+  and schema are served, and logs an **error** if the schema differs from `ML_FEATURE_SCHEMA_VERSION`. It sends no logs
+  and never throws.
+
+Measured on this machine: warm-up 67–437 ms at start-up; **first `/predict` after a cold restart 21–62 ms** (4 restarts),
+against 578 ms before. In isolation (3,000 sequential calls) the service answers in p50 12 ms, p99 82 ms, max 117 ms.
+
+**Live time to first flag** (`backend/scripts/liveShadowDelay.js`, shadow mode, `LOG_LEVEL=debug`): each of the 4 services
+with callers broken 5 times for 30 s after 20 s of normal traffic, at 500 / 300 / 150 ms between requests; seconds from the
+chaos start to the first flagged error **of the broken service**. Raw data: `docs/benchmark-data/live-shadow-v1.json`, `-v2.json`.
+
+| 20 outages | Median | p95 | Never | Model unavailable (errors during outages) |
+|---|---|---|---|---|
+| Rule (`err_60 > 5`) | 0.8 s (v1 run) / 1.4 s (v2 run) | 3.4 s | 0 | – |
+| Model v1 | 5.2 s | 20.4 s | 0 | 148 |
+| Model v2 | **3.0 s** | 21.6 s | 0 | 61 |
+
+By request interval (model v1 → v2, rule in brackets): 150 ms: median 1.2 → 2.5 s (0.4); 300 ms: 11.0 → 5.6 s (1.5);
+500 ms: 9.0 → 12.6 s (2.9). v2 helps at medium rates; at ~2 requests/s both models still need 3–24 s, the low-rate
+weakness the offline grid predicted. In 8 of 20 runs the rule was **already firing on the broken service before the
+outage** (background noise), so part of its speed is that it fires most of the time anyway (see the false-page rates in
+[ml-evaluation.md](ml-evaluation.md#v2-time-to-first-flag-chunk-16a-2026-12-09)).
+
+**Remaining unavailability is not start-up.** Every "model unavailable" burst was one circuit-breaker opening: three calls
+over 300 ms in a row under full-stack load at the fastest rate, then 10 s of rule-only answers. The service alone never
+exceeded 117 ms, so these are stalls of the whole 3.7 GB Docker VM (compare item 25). Raising `ML_TIMEOUT_MS` or the breaker
+threshold would hide most of them; not changed here, because the cause is the test machine, not shown to be the service.
+
+**Decision:** neither model is close to the rule's time to first flag live, so `DETECTOR_MODE` stays `rule` and
+`MODEL_VERSION` stays `v1`. To repeat the v2 run: `MODEL_VERSION=v2 ML_FEATURE_SCHEMA_VERSION=2 DETECTOR_MODE=shadow LOG_LEVEL=debug docker compose up -d ml detector`
+(one command: see [docker.md](docker.md)), then `node backend/scripts/liveShadowDelay.js`.

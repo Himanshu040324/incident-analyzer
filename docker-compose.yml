@@ -11,6 +11,8 @@ x-node-env: &node-env
   REDIS_HOST: redis
   ML_SERVICE_URL: http://ml:8100
   DETECTOR_MODE: ${DETECTOR_MODE:-rule}
+  ML_FEATURE_SCHEMA_VERSION: ${ML_FEATURE_SCHEMA_VERSION:-1} # must match the served model (v1: 1, v2: 2)
+  LOG_LEVEL: ${LOG_LEVEL:-info}
   API_KEY: ${API_KEY:-dev-key-change-me}
   CORS_ORIGIN: http://localhost:8080
 
@@ -102,6 +104,8 @@ services:
     build:
       context: ml
     restart: unless-stopped
+    environment:
+      MODEL_VERSION: ${MODEL_VERSION:-v1} # v2 needs ML_FEATURE_SCHEMA_VERSION=2 on the detector
     ports:
       - "8100:8100"
     healthcheck:

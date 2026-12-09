@@ -185,3 +185,28 @@ def test_shipped_model_loads_and_is_schema_compatible():
     assert s.version == "v1" and s.threshold > 0
     out = s.observe([log(i) for i in range(10)])
     assert all(0 <= p["probability"] <= 1 for p in out)
+
+
+# ---- warm-up (chunk 16b) ------------------------------------------------------------------------
+
+def test_warm_up_leaves_live_state_and_stats_untouched():
+    warmed, fresh = Scorer(FakeModel(), meta()), Scorer(FakeModel(), meta())
+    assert warmed.warm_up() >= 0
+    assert warmed.stats == {"logs": 0, "scored": 0, "flagged": 0, "clamped": 0}
+    assert dict(warmed.extractor.first_seen) == {}
+    stream = [log(i) for i in range(12)]
+    assert warmed.observe(stream) == fresh.observe(stream)
+
+
+def test_warm_up_does_not_move_the_clock_used_for_clamping():
+    s = Scorer(FakeModel(), meta())
+    s.warm_up()
+    s.observe([log(5)])
+    assert s.stats["clamped"] == 0
+
+
+def test_app_warms_the_model_before_serving():
+    with TestClient(create_app(Scorer(FakeModel(), meta()))) as c:  # 'with' runs the lifespan
+        h = c.get("/healthz").json()
+        assert h["warmupMs"] is not None and h["warmupMs"] >= 0
+        assert c.get("/stats").json()["logs"] == 0

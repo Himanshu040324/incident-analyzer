@@ -97,3 +97,36 @@ test("a log with no timestamp gets one rather than being rejected by the service
   await client.predict(log({ timestamp: undefined }));
   expect(JSON.parse(fetchImpl.mock.calls[0][1].body).logs[0].timestamp).toMatch(/^\d{4}-/);
 });
+
+describe("warmUp", () => {
+  const health = (body) => ({ ok: true, status: 200, json: async () => body });
+
+  test("calls /healthz only (no logs sent), reports the served model and does not count as a prediction", async () => {
+    const fetchImpl = jest.fn().mockResolvedValue(health({ modelVersion: "v1", featureSchemaVersion: 1, warmupMs: 120 }));
+    const { client } = make(fetchImpl);
+    client.observe(log({ level: "INFO" }));
+    const r = await client.warmUp();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0][0]).toBe("http://ml/healthz");
+    expect(fetchImpl.mock.calls[0][1].body).toBeUndefined();
+    expect(r).toMatchObject({ ok: true, modelVersion: "v1", featureSchemaVersion: 1, serviceWarmupMs: 120 });
+    expect(client.stats.calls).toBe(0);
+    // the buffered context log is still sent with the first real prediction
+    fetchImpl.mockResolvedValueOnce(ok([null, pred]));
+    await client.predict(log());
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body).logs).toHaveLength(2);
+  });
+
+  test("a schema mismatch is reported at startup", async () => {
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const { client } = make(jest.fn().mockResolvedValue(health({ modelVersion: "v2", featureSchemaVersion: 2 })), { logger });
+    await client.warmUp();
+    expect(logger.error).toHaveBeenCalled();
+  });
+
+  test("an unreachable service never throws and does not open the breaker", async () => {
+    const { client } = make(jest.fn().mockRejectedValueOnce(new Error("ECONNREFUSED")).mockResolvedValueOnce(ok([pred])));
+    await expect(client.warmUp()).resolves.toMatchObject({ ok: false, error: "ECONNREFUSED" });
+    expect(await client.predict(log())).toEqual(pred);
+  });
+});

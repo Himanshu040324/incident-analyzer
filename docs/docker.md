@@ -12,7 +12,10 @@ docker compose up zookeeper kafka elasticsearch redis mongodb   # infrastructure
 | http://localhost:4000 | API (`/healthz`, `/readyz`) |
 | http://localhost:8100 | ML scoring service (`/healthz`) |
 
-Settings you can override from the shell or a `.env` next to `docker-compose.yml`: `API_KEY` (default `dev-key-change-me`; also baked into the dashboard build for the feedback buttons), `DETECTOR_MODE` (`rule` default).
+Settings you can override from the shell or a `.env` next to `docker-compose.yml`: `API_KEY` (default `dev-key-change-me`; also baked into the dashboard build for the feedback buttons), `DETECTOR_MODE` (`rule` default), `MODEL_VERSION` (served model, `v1` default), `ML_FEATURE_SCHEMA_VERSION` (what the detector expects the served model to use: `1` for v1, `2` for v2), `LOG_LEVEL` (`info`; `debug` adds one line per shadow decision, used by `backend/scripts/liveShadowDelay.js`).
+
+- **Set ML settings for `ml` and `detector` in the same command** (or in `.env`). `docker compose up -d detector` also reconciles its `ml` dependency with the *current* shell, so `MODEL_VERSION=v2 docker compose up -d ml` followed by a plain `docker compose up -d detector` silently puts v1 back. The detector's start-up check logs the schema mismatch at error level when this happens.
+- **`docker compose up -d` without `--build` reuses old images.** In Chunk 17 the dashboard image was 42 hours older than the code and had no Acknowledge button at all. After pulling or changing code, use `docker compose up -d --build`.
 
 ## Design
 

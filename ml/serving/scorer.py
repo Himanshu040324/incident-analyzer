@@ -47,6 +47,27 @@ class Scorer:
         self._since_prune = 0
         self.stats = {"logs": 0, "scored": 0, "flagged": 0, "clamped": 0}
 
+    def warm_up(self) -> float:
+        """Run the scoring path once so the first real request is fast; returns milliseconds.
+
+        sklearn and pandas initialise lazily, and the first predict in a fresh process took
+        ~580 ms in the container (the detector's timeout is 300 ms). The work runs on a
+        throwaway Scorer that shares only the model: this instance's feature history and
+        stats are untouched, so live predictions are exactly as if no warm-up had happened.
+        """
+        import time
+
+        started = time.perf_counter()
+        scratch = Scorer(self.model, self.meta, lock=threading.Lock())
+        burst = [
+            {"service": "__warmup__", "level": "ERROR" if i % 2 else "INFO", "message": "warm-up", "traceId": f"w{i}", "timestamp": _iso(1_000 * i)}
+            for i in range(40)
+        ]
+        scratch.observe(burst)
+        x = np.zeros(len(self.features))
+        scratch._prediction(x, 1.0)  # forces the occlusion path (one batched predict of n_features rows)
+        return (time.perf_counter() - started) * 1000
+
     @classmethod
     def load(cls, models_dir: Path, version: str = "v1"):
         meta = json.loads((models_dir / f"model-{version}.json").read_text(encoding="utf8"))

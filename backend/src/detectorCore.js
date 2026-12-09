@@ -72,6 +72,9 @@ function createDetector({ windowCounter, processAlert, logger, mode = "rule", ml
     const outcome = !prediction ? "ml_unavailable" : ruleFlag === prediction.label ? (ruleFlag ? "both_flag" : "both_quiet") : ruleFlag ? "rule_only" : "ml_only";
     try {
       await recordDecision(outcome);
+      // one line per decision at debug level: lets a live run measure time to first flag
+      // (scripts/liveShadowDelay.js); silent at the default info level
+      logger.debug({ shadow: outcome, service: log.service, ts: log.timestamp, rule: ruleFlag, ml: prediction ? prediction.label : null, p: prediction?.probability ?? null }, "shadow decision");
       if (outcome === "rule_only" || outcome === "ml_only") {
         logger.info(
           { service: log.service, outcome, probability: prediction.probability, message: log.message },

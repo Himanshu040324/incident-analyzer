@@ -4,8 +4,13 @@ POST /predict  {"featureSchemaVersion": 1, "logs": [ {service, level, message, t
                -> {"modelVersion", "predictions": [null | {probability, label, topFeatures, ...}, ...]}
                One entry per log, null for non-errors. Send every log (INFO/WARN too): the
                features need the traffic and warning counts, not only the errors.
-GET  /healthz  liveness + model identity.        GET /stats  counters.
+GET  /healthz  model identity and warm-up time.   GET /stats  counters.
+
+Start-up scores a synthetic burst on a throwaway scorer (Scorer.warm_up) before the server
+accepts connections, so the first real request is not the slow one; the compose health check
+therefore turns healthy only once the model is warm.
 """
+import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -35,11 +40,13 @@ class PredictRequest(BaseModel):
 def create_app(scorer: Scorer | None = None) -> FastAPI:
     # One request scores a handful of rows; spinning up every core for that is 4x slower than one thread.
     threadpool_limits(1)
-    state = {"scorer": scorer}
+    state = {"scorer": scorer, "warmup_ms": None}
 
     @asynccontextmanager
     async def lifespan(_app):
-        get_scorer()  # fail at startup, not on the first request, if the model and code disagree
+        s = get_scorer()  # fail at startup, not on the first request, if the model and code disagree
+        state["warmup_ms"] = round(s.warm_up(), 1)
+        logging.getLogger("uvicorn.error").info("model %s warm in %.0f ms", s.version, state["warmup_ms"])
         yield
 
     app = FastAPI(title="incident-ml", docs_url=None, redoc_url=None, lifespan=lifespan)
@@ -53,7 +60,7 @@ def create_app(scorer: Scorer | None = None) -> FastAPI:
     @app.get("/healthz")
     def healthz():
         s = get_scorer()
-        return {"status": "ok", "modelVersion": s.version, "featureSchemaVersion": s.schema, "threshold": s.threshold}
+        return {"status": "ok", "modelVersion": s.version, "featureSchemaVersion": s.schema, "threshold": s.threshold, "warmupMs": state["warmup_ms"]}
 
     @app.get("/stats")
     def stats():
