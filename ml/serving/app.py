@@ -12,16 +12,18 @@ therefore turns healthy only once the model is warm.
 """
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
-from threadpoolctl import threadpool_limits
+from fastapi import FastAPI, HTTPException, Response
+from threadpoolctl import threadpool_info, threadpool_limits
 from pydantic import BaseModel, Field
 
 from serving.scorer import Scorer
 
 MAX_BATCH = 1000
+SLOW_MS = 100  # scoring slower than this is logged
 
 
 class Log(BaseModel):
@@ -38,13 +40,17 @@ class PredictRequest(BaseModel):
 
 
 def create_app(scorer: Scorer | None = None) -> FastAPI:
-    # One request scores a handful of rows; spinning up every core for that is 4x slower than one thread.
-    threadpool_limits(1)
-    state = {"scorer": scorer, "warmup_ms": None}
+    # One request scores a handful of rows: one thread per native library. On a 12-CPU host the
+    # default (one thread per CPU, OpenMP and OpenBLAS each) cost ~150 ms per call under load and
+    # 300% CPU, enough to time out the detector (plan item 33). A limit only reaches libraries
+    # that are already loaded, so it is applied again after the model is loaded (lifespan), and
+    # the Docker image also sets OMP_NUM_THREADS / OPENBLAS_NUM_THREADS before anything loads.
+    state = {"scorer": scorer, "warmup_ms": None, "limits": threadpool_limits(1)}
 
     @asynccontextmanager
     async def lifespan(_app):
         s = get_scorer()  # fail at startup, not on the first request, if the model and code disagree
+        state["limits"] = threadpool_limits(1)  # now the model's native libraries are loaded too
         state["warmup_ms"] = round(s.warm_up(), 1)
         logging.getLogger("uvicorn.error").info("model %s warm in %.0f ms", s.version, state["warmup_ms"])
         yield
@@ -60,20 +66,28 @@ def create_app(scorer: Scorer | None = None) -> FastAPI:
     @app.get("/healthz")
     def healthz():
         s = get_scorer()
-        return {"status": "ok", "modelVersion": s.version, "featureSchemaVersion": s.schema, "threshold": s.threshold, "warmupMs": state["warmup_ms"]}
+        threads = max((i["num_threads"] for i in threadpool_info()), default=1)
+        return {"status": "ok", "modelVersion": s.version, "featureSchemaVersion": s.schema, "threshold": s.threshold, "warmupMs": state["warmup_ms"], "nativeThreads": threads}
 
     @app.get("/stats")
     def stats():
         return get_scorer().stats
 
     @app.post("/predict")
-    def predict(req: PredictRequest):
+    def predict(req: PredictRequest, response: Response):
         # The caller sends raw logs; the schema it names is the one it expects the SERVED MODEL
         # to use (ML_FEATURE_SCHEMA_VERSION on the detector), so a model swap is never silent.
         s = get_scorer()
         if req.featureSchemaVersion is not None and req.featureSchemaVersion != s.schema:
             raise HTTPException(409, f"feature schema mismatch: served model uses {s.schema}, caller sent {req.featureSchemaVersion}")
-        return {"modelVersion": s.version, "predictions": s.observe([l.model_dump() for l in req.logs])}
+        started = time.perf_counter()
+        predictions = s.observe([l.model_dump() for l in req.logs])
+        ms = (time.perf_counter() - started) * 1000
+        # how long scoring itself took, so the caller can tell a slow model from a slow network
+        response.headers["x-process-ms"] = f"{ms:.1f}"
+        if ms > SLOW_MS:
+            logging.getLogger("uvicorn.error").warning("slow predict: %.0f ms for %d logs", ms, len(req.logs))
+        return {"modelVersion": s.version, "predictions": predictions}
 
     return app
 

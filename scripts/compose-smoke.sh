@@ -38,6 +38,7 @@ pass "dashboard serves the app"
 
 ml=$(curl -sf "$ML/healthz") || fail "ML service at $ML did not answer"
 [ "$(echo "$ml" | json 'typeof j.warmupMs')" = "number" ] || fail "ML service is not warmed up: $ml"
+[ "$(echo "$ml" | json 'j.nativeThreads')" = "1" ] || fail "ML service runs native libraries multi-threaded (plan item 33): $ml"
 pass "ML service: $(echo "$ml" | json '`model ${j.modelVersion}, schema ${j.featureSchemaVersion}, warm-up ${j.warmupMs} ms`')"
 
 start=$(node -e 'console.log(new Date().toISOString())')
@@ -48,10 +49,12 @@ indexed() { [ "$(curl -sf "$API/api/logs?service=payment-service&level=ERROR&fro
 retry 60 indexed || fail "no payment-service ERROR logs searchable since $start"
 pass "payment-service errors indexed: $(curl -sf "$API/api/logs?service=payment-service&level=ERROR&from=$start&size=1" | json 'j.total') since the outage began"
 
-incidents() { curl -sf "$API/api/incidents?status=all&limit=100" | json "j.filter(x => x.createdAt >= '$start')"; }
+# opened OR updated since the outage began: an incident still open from earlier absorbs a new
+# burst of the same error as a recurrence (lastSeenAt), by design, instead of opening a second one
+incidents() { curl -sf "$API/api/incidents?status=all&limit=100" | json "j.filter(x => x.createdAt >= '$start' || (x.lastSeenAt || '') >= '$start')"; }
 opened() { [ "$(incidents | json 'j.filter(x => x.service === "payment-service").length')" -gt 0 ]; }
-retry 60 opened || fail "no payment-service incident opened since $start (got: $(incidents | json 'j.map(x => x.service)'))"
-pass "incidents opened: $(incidents | json 'j.map(x => x.service).join(", ")')"
+retry 60 opened || fail "no payment-service incident opened or updated since $start (got: $(incidents | json 'j.map(x => x.service)'))"
+pass "incidents opened or updated: $(incidents | json 'j.map(x => x.service).join(", ")')"
 
 # informational: what the graph of the most downstream incident ranks first (links appear a few seconds later)
 sleep 10

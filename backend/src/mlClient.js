@@ -20,7 +20,27 @@ function createMlClient({
   let pending = [];
   let failures = 0;
   let openUntil = 0;
-  const stats = { calls: 0, ok: 0, failed: 0, skippedBreakerOpen: 0, schemaMismatch: 0 };
+  const stats = { calls: 0, ok: 0, failed: 0, skippedBreakerOpen: 0, schemaMismatch: 0, timeouts: 0 };
+  // Rolling latency of the last calls: total (as the detector waited) and the service's own
+  // scoring time (x-process-ms). A big gap between them is network, Docker or a busy event loop.
+  const recent = { total: [], server: [] };
+  const remember = (arr, v) => {
+    arr.push(v);
+    if (arr.length > 500) arr.shift();
+  };
+  const pct = (arr, p) => {
+    if (!arr.length) return null;
+    const v = [...arr].sort((a, b) => a - b);
+    return Math.round(v[Math.min(v.length - 1, Math.ceil(p * v.length) - 1)]);
+  };
+  const latencySummary = () => ({
+    calls: recent.total.length,
+    totalP50: pct(recent.total, 0.5),
+    totalP99: pct(recent.total, 0.99),
+    totalMax: recent.total.length ? Math.round(Math.max(...recent.total)) : null,
+    serverP99: pct(recent.server, 0.99),
+    serverMax: recent.server.length ? Math.round(Math.max(...recent.server)) : null,
+  });
 
   const wire = (log) => ({
     service: log.service,
@@ -56,6 +76,7 @@ function createMlClient({
     const logs = [...pending, wire(log)];
     pending = [];
     stats.calls++;
+    const started = performance.now();
     try {
       const res = await fetchImpl(`${url}/predict`, {
         method: "POST",
@@ -70,6 +91,11 @@ function createMlClient({
       }
       if (!res.ok) return fail(`HTTP ${res.status}`);
       const body = await res.json();
+      const totalMs = performance.now() - started;
+      const serverMs = Number(res.headers?.get?.("x-process-ms"));
+      remember(recent.total, totalMs);
+      if (Number.isFinite(serverMs)) remember(recent.server, serverMs);
+      if (totalMs > timeoutMs / 2) logger?.debug({ totalMs: Math.round(totalMs), serverMs, logs: logs.length }, "slow ML call");
       const prediction = Array.isArray(body.predictions) ? body.predictions[logs.length - 1] : null;
       if (!prediction || typeof prediction.probability !== "number" || typeof prediction.label !== "boolean") {
         return fail("malformed response");
@@ -78,7 +104,12 @@ function createMlClient({
       stats.ok++;
       return prediction;
     } catch (err) {
-      return fail(err.name === "TimeoutError" ? "timeout" : err.message);
+      if (err.name === "TimeoutError") {
+        stats.timeouts++;
+        logger?.debug({ elapsedMs: Math.round(performance.now() - started), timeoutMs, logs: logs.length }, "ML call timed out");
+        return fail("timeout");
+      }
+      return fail(err.message);
     }
   }
 
@@ -104,7 +135,7 @@ function createMlClient({
     }
   }
 
-  return { observe, predict, warmUp, stats };
+  return { observe, predict, warmUp, stats, latencySummary };
 }
 
 module.exports = { createMlClient };

@@ -1,6 +1,7 @@
 // Kafka consumer feeding the burst detector. Runs as its own process (see apps/detector.js).
 // Logic lives in detectorCore.js / windowCounter.js; this file wires the real clients.
 const { Kafka } = require("kafkajs");
+const { monitorEventLoopDelay } = require("perf_hooks");
 const { processAlert } = require("./alertEngine");
 const { createWindowCounter, createRedisWindowStore } = require("./windowCounter");
 const { createDetector } = require("./detectorCore");
@@ -71,8 +72,30 @@ const idleCloser = createIdleCloser({
   logger,
 });
 
+// Debug-level health line every 10 s: how late this process's event loop runs (a busy loop
+// makes timers, including the ML call's timeout, fire late) and the ML call latency.
+const loopDelay = monitorEventLoopDelay({ resolution: 20 });
+let healthTimer = null;
+function startHealthLog() {
+  if (!logger.isLevelEnabled?.("debug")) return;
+  loopDelay.enable();
+  healthTimer = setInterval(() => {
+    logger.debug(
+      {
+        loopDelayP99Ms: Math.round(loopDelay.percentile(99) / 1e6),
+        loopDelayMaxMs: Math.round(loopDelay.max / 1e6),
+        ml: mlClient ? { ...mlClient.latencySummary(), timeouts: mlClient.stats.timeouts, skipped: mlClient.stats.skippedBreakerOpen } : null,
+      },
+      "detector health",
+    );
+    loopDelay.reset();
+  }, 10_000);
+  healthTimer.unref();
+}
+
 async function run() {
   await connectMongo();
+  startHealthLog();
   sweeper.start();
   idleCloser.start();
   await consumer.connect();
@@ -91,6 +114,8 @@ async function run() {
 }
 
 async function stop() {
+  if (healthTimer) clearInterval(healthTimer);
+  loopDelay.disable();
   await consumer.disconnect();
   await sweeper.stop();
   await idleCloser.stop();

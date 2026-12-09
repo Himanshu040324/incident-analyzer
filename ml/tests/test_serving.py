@@ -210,3 +210,10 @@ def test_app_warms_the_model_before_serving():
         h = c.get("/healthz").json()
         assert h["warmupMs"] is not None and h["warmupMs"] >= 0
         assert c.get("/stats").json()["logs"] == 0
+
+
+@pytest.mark.skipif(not (MODELS / "model-v1.joblib").exists(), reason="trained model not present")
+def test_native_libraries_run_single_threaded_after_the_model_is_loaded():
+    """Plan item 33: one thread per CPU per call made the service slow and CPU-hungry under load."""
+    with TestClient(create_app()) as c:  # no scorer given: the lifespan loads the real model
+        assert c.get("/healthz").json()["nativeThreads"] == 1

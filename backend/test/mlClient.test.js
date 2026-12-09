@@ -130,3 +130,31 @@ describe("warmUp", () => {
     expect(await client.predict(log())).toEqual(pred);
   });
 });
+
+describe("latency measurements (plan item 33)", () => {
+  const withHeader = (ms) => ({ ...ok([pred]), headers: { get: (h) => (h === "x-process-ms" ? String(ms) : null) } });
+
+  test("summarises call time and the service's own scoring time", async () => {
+    const fetchImpl = jest.fn().mockResolvedValue(withHeader(12.5));
+    const { client } = make(fetchImpl, { timeoutMs: 1000 });
+    for (let i = 0; i < 5; i++) await client.predict(log());
+    const s = client.latencySummary();
+    expect(s.calls).toBe(5);
+    expect(s.serverMax).toBe(13);
+    expect(s.totalP50).toBeGreaterThanOrEqual(0);
+  });
+
+  test("responses without the timing header still count, server time stays empty", async () => {
+    const { client } = make(jest.fn().mockResolvedValue(ok([pred])));
+    await client.predict(log());
+    expect(client.latencySummary()).toMatchObject({ calls: 1, serverP99: null });
+  });
+
+  test("timeouts are counted separately from other failures", async () => {
+    const hang = (_u, { signal }) => new Promise((_, rej) => signal.addEventListener("abort", () => rej(signal.reason)));
+    const { client } = make(jest.fn(hang).mockRejectedValueOnce(new Error("ECONNREFUSED")), { timeoutMs: 20, failureThreshold: 10 });
+    await client.predict(log());
+    await client.predict(log());
+    expect(client.stats).toMatchObject({ failed: 2, timeouts: 1 });
+  });
+});
