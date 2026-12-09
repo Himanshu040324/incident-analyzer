@@ -101,4 +101,25 @@ incidents "explain" real ones (76% -> 84% on seed 1).
 | Runs back to back (about 10 s apart) | 3 / 8 | **Not a valid ranking measure.** Each run's incidents were still inside the 60 s linking window of the next, so graphs mixed two outages. It does show how badly overlapping incidents hurt. |
 | 75 s quiet gap between runs | **6 / 7** (86%) | Run 0 was wrong (leftover incidents from the previous attempt were still linkable); runs 1–6 were all correct. The script then died on run 8 with a transient `fetch failed` and was not re-run (the retry in the script was added afterwards). |
 
-So on live traffic with clean separation between outages, the ranking agrees with the offline figure (88.5%) within what 7 runs can show. **7 runs is too few for a percentage you could quote with confidence** (95% interval roughly 49–98%), and the simulator's random baseline errors were present but its failures are still synthetic. Overlapping outages, the realistic hard case, are not handled well.
+7 runs was too few for a percentage you could quote (95% interval roughly 49–97%), so the check was repeated at scale.
+
+### 52 live outages (2026-12-09)
+
+Same script and settings, 52 outages: each of the 4 services that others depend on broken 13 times, 25 s each, with 75 s of
+quiet between them and 90 s of quiet before the first. The paged incident was the API gateway's in every run (the most
+downstream service involved); each run opened 4–16 incidents. Raw results: `docs/benchmark-data/live-root-cause-52.jsonl`.
+
+| Broken service | Correct |
+|---|---|
+| payment-service | 13 / 13 |
+| order-service | 13 / 13 |
+| delivery-service | 13 / 13 |
+| auth-service | 13 / 13 |
+| **All** | **52 / 52 = 100%** (95% Wilson interval **93–100%**) |
+
+**How to read it.** This is the clean case: one failure at a time, separated in time, failures that follow the topology by
+construction, through the real pipeline (Kafka, indexer, detector, Mongo, API) with real clocks. It is higher than the offline
+figure (88.5%) because the offline harness's main failure mode, a routine error burst in a dependency outranking the real cause,
+did not occur in these 52 runs; it can, so 88.5% remains the more cautious number. What this does **not** cover: overlapping
+outages (live 3/8 above, item 31), failures that do not follow the call graph (retries, async work, partial degradation), and
+services missing from `topology.json`.

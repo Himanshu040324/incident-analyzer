@@ -1,6 +1,6 @@
 // Live root-cause accuracy check against the RUNNING stack (Kafka -> detector -> Mongo -> API).
 //
-//   node scripts/liveRootCause.js [--runs=8] [--api=http://localhost:4000] [--chaos-s=25] [--gap-s=75]
+//   node scripts/liveRootCause.js [--runs=8] [--api=http://localhost:4000] [--chaos-s=25] [--gap-s=75] [--out=results.jsonl]
 //
 // Same scoring as evalRootCause.js (the incident of the most downstream involved service is the
 // one a person is paged for; correct = the top-ranked candidate of its graph is the service the
@@ -8,7 +8,8 @@
 //
 // It needs the detector to forget between runs, so start it with short dedup/idle settings, e.g.
 //   DEDUP_TTL_SECONDS=5 INCIDENT_IDLE_CLOSE_MS=20000 INCIDENT_IDLE_SWEEP_MS=5000
-// (docs/root-cause.md has the compose override used for the published numbers.)
+//   DEDUP_TTL_SECONDS=5 INCIDENT_IDLE_CLOSE_MS=20000 INCIDENT_IDLE_SWEEP_MS=5000 docker compose up -d detector
+// --out appends one JSON line per run as it finishes, so a long run that dies keeps its data.
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -60,15 +61,35 @@ async function run(i, root) {
   return result;
 }
 
+// Wilson score interval for a proportion: honest for small n and for results near 0 or 1
+function wilson(k, n, z = 1.96) {
+  if (!n) return [0, 0];
+  const p = k / n;
+  const d = 1 + (z * z) / n;
+  const c = (p + (z * z) / (2 * n)) / d;
+  const h = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / d;
+  return [Math.max(0, c - h), Math.min(1, c + h)];
+}
+
 (async () => {
   const pool = breakable;
   const results = [];
   for (let i = 0; i < RUNS; i++) {
-    results.push(await run(i, pool[i % pool.length]));
+    const r = await run(i, pool[i % pool.length]);
+    results.push(r);
+    if (args.out) fs.appendFileSync(args.out, JSON.stringify(r) + "\n");
     if (i < RUNS - 1) await sleep(GAP_S * 1000);
   }
+  const pct = (x) => `${(100 * x).toFixed(0)}%`;
+  const correct = results.filter((r) => r.correct).length;
+  const [lo, hi] = wilson(correct, RUNS);
   const linked = results.filter((r) => r.predicted !== null);
-  console.log(`\ncorrect top-1: ${results.filter((r) => r.correct).length}/${RUNS}; runs with a linked graph: ${linked.length}/${RUNS}`);
+  console.log(`\ncorrect top-1: ${correct}/${RUNS} = ${pct(correct / RUNS)} (95% CI ${pct(lo)}-${pct(hi)}); runs with a linked graph: ${linked.length}/${RUNS}`);
+  for (const root of pool) {
+    const mine = results.filter((r) => r.root === root);
+    const wrong = mine.filter((r) => !r.correct).map((r) => r.predicted ?? "no graph");
+    console.log(`  ${root.padEnd(18)} ${mine.length - wrong.length}/${mine.length}${wrong.length ? `  wrong: ${wrong.join(", ")}` : ""}`);
+  }
 })().catch((e) => {
   console.error("failed:", e.message);
   process.exit(1);
