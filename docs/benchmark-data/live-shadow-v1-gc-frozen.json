@@ -1,0 +1,248 @@
+{
+  "runs": [
+    {
+      "root": "delivery-service",
+      "intervalMs": 500,
+      "errors": 45,
+      "firstError_s": 1.415,
+      "rule_s": 4.772,
+      "ml_s": null,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": false
+    },
+    {
+      "root": "order-service",
+      "intervalMs": 150,
+      "errors": 173,
+      "firstError_s": 0.046,
+      "rule_s": 0.366,
+      "ml_s": 0.366,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": false
+    },
+    {
+      "root": "auth-service",
+      "intervalMs": 300,
+      "errors": 85,
+      "firstError_s": 0.311,
+      "rule_s": 1.843,
+      "ml_s": 1.228,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": false
+    },
+    {
+      "root": "payment-service",
+      "intervalMs": 500,
+      "errors": 50,
+      "firstError_s": 0.257,
+      "rule_s": 2.796,
+      "ml_s": 1.275,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": false
+    },
+    {
+      "root": "delivery-service",
+      "intervalMs": 150,
+      "errors": 161,
+      "firstError_s": 0.15,
+      "rule_s": 0.15,
+      "ml_s": 6.992,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": true
+    },
+    {
+      "root": "order-service",
+      "intervalMs": 300,
+      "errors": 82,
+      "firstError_s": 0.198,
+      "rule_s": 1.701,
+      "ml_s": 7.018,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": false
+    },
+    {
+      "root": "auth-service",
+      "intervalMs": 500,
+      "errors": 56,
+      "firstError_s": 0.33,
+      "rule_s": 1.341,
+      "ml_s": 2.355,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": false
+    },
+    {
+      "root": "payment-service",
+      "intervalMs": 150,
+      "errors": 167,
+      "firstError_s": 0.016,
+      "rule_s": 0.645,
+      "ml_s": 1.268,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": false
+    },
+    {
+      "root": "delivery-service",
+      "intervalMs": 300,
+      "errors": 83,
+      "firstError_s": 0.046,
+      "rule_s": 0.046,
+      "ml_s": 2.649,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": true
+    },
+    {
+      "root": "order-service",
+      "intervalMs": 500,
+      "errors": 51,
+      "firstError_s": 0.373,
+      "rule_s": 1.894,
+      "ml_s": 12.767,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": true
+    },
+    {
+      "root": "auth-service",
+      "intervalMs": 150,
+      "errors": 158,
+      "firstError_s": 0.079,
+      "rule_s": 0.537,
+      "ml_s": 2.228,
+      "mlUnavailable": 1,
+      "ruleAlreadyFiring": false
+    },
+    {
+      "root": "payment-service",
+      "intervalMs": 300,
+      "errors": 87,
+      "firstError_s": 0.076,
+      "rule_s": 0.985,
+      "ml_s": 10.156,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": false
+    },
+    {
+      "root": "delivery-service",
+      "intervalMs": 500,
+      "errors": 51,
+      "firstError_s": 0.313,
+      "rule_s": 0.313,
+      "ml_s": 11.452,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": true
+    },
+    {
+      "root": "order-service",
+      "intervalMs": 150,
+      "errors": 165,
+      "firstError_s": 0.118,
+      "rule_s": 0.118,
+      "ml_s": 7.197,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": true
+    },
+    {
+      "root": "auth-service",
+      "intervalMs": 300,
+      "errors": 85,
+      "firstError_s": 0.031,
+      "rule_s": 1.267,
+      "ml_s": 10.174,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": false
+    },
+    {
+      "root": "payment-service",
+      "intervalMs": 500,
+      "errors": 49,
+      "firstError_s": 0.369,
+      "rule_s": 2.4,
+      "ml_s": 11.045,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": false
+    },
+    {
+      "root": "delivery-service",
+      "intervalMs": 150,
+      "errors": 161,
+      "firstError_s": 0.679,
+      "rule_s": 0.679,
+      "ml_s": 4.636,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": true
+    },
+    {
+      "root": "order-service",
+      "intervalMs": 300,
+      "errors": 88,
+      "firstError_s": 0.311,
+      "rule_s": 0.311,
+      "ml_s": 13.337,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": true
+    },
+    {
+      "root": "auth-service",
+      "intervalMs": 500,
+      "errors": 49,
+      "firstError_s": 0.305,
+      "rule_s": 3.84,
+      "ml_s": 13.484,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": false
+    },
+    {
+      "root": "payment-service",
+      "intervalMs": 150,
+      "errors": 166,
+      "firstError_s": 0.29,
+      "rule_s": 0.29,
+      "ml_s": 1.558,
+      "mlUnavailable": 0,
+      "ruleAlreadyFiring": false
+    }
+  ],
+  "rule": {
+    "median_s": 0.7,
+    "p95_s": 3.8,
+    "never": 0,
+    "runs": 20
+  },
+  "ml": {
+    "median_s": 7,
+    "p95_s": 13.5,
+    "never": 1,
+    "runs": 20
+  },
+  "mlUnavailableDuringOutages": 1,
+  "ruleAlreadyFiringRuns": 7,
+  "scoreboardBefore": {
+    "mode": "rule",
+    "decisions": {
+      "both_flag": 10160,
+      "both_quiet": 579,
+      "rule_only": 4952,
+      "ml_only": 42,
+      "ml_unavailable": 2149,
+      "total": 17882
+    },
+    "feedback": {
+      "false_alarm": 0,
+      "confirmed": 2
+    }
+  },
+  "scoreboardAfter": {
+    "mode": "rule",
+    "decisions": {
+      "both_flag": 12946,
+      "both_quiet": 738,
+      "rule_only": 6307,
+      "ml_only": 47,
+      "ml_unavailable": 2152,
+      "total": 22190
+    },
+    "feedback": {
+      "false_alarm": 0,
+      "confirmed": 2
+    }
+  }
+}

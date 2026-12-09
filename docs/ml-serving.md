@@ -140,8 +140,24 @@ image, the limit applied again after the model loads, and `/healthz` reports `na
 
 Raw data: `docs/benchmark-data/live-shadow-v1.json` (before) and `live-shadow-v1-threads-fixed.json` (after).
 
-**What is left.** The 54 come from three breaker openings in two runs, caused by rare multi-second stalls inside the service
-(one call took 6.9 s to score a 120-log batch); their cause is not isolated. **Defaults are unchanged** (`ML_TIMEOUT_MS=300`,
+**What was left, and the second cause.** The 54 came from three breaker openings in two runs, caused by rare multi-second
+stalls inside the service (one call took 6.9 s to score a 120-log batch). Replaying 10.4 hours of traffic (600,000 logs,
+58,475 calls, batched as the detector sends them) through the scorer outside Docker, with every phase timed, reproduced it:
+the worst call took 1,770 ms, of which **1,754 ms was one full garbage-collection pass**. A full pass re-scanned the ~120,000
+objects created at start-up (imports and the model) that live as long as the process: 85–400 ms per pass on a laptop,
+seconds in a CPU-starved container, and requests queue behind it, so several time out in a row. **Fix:** after the warm-up the
+service runs `gc.collect()` then `gc.freeze()`, moving those objects out of the collector's view; `/healthz` reports
+`gcFrozen` and the CI smoke test asserts it. Same replay: worst call 1,770 → **222 ms**, none over 300 ms, p50 10.0 → 4.8 ms.
+
+| 20 live outages, same benchmark | Original | Thread fix | **Thread fix + GC freeze** |
+|---|---|---|---|
+| Decisions without an ML answer | 301 of 4,281 (7.0%) | 92 of 4,279 | **3 of 4,308 (0.1%)** |
+| ... during the outages | 148 | 54 | **1** |
+| Circuit-breaker openings | several | 3 | **0** |
+| Slowest scoring call in the service | 6,881 ms | 6,881 ms | **423 ms** |
+
+Raw data: `docs/benchmark-data/live-shadow-v1-gc-frozen.json`. The remaining full collections scan only objects made since
+start-up (about once in ten hours of traffic in the replay, 218 ms). **Defaults are unchanged** (`ML_TIMEOUT_MS=300`,
 3 failures, 10 s cooldown): with the cause fixed, timeouts are rare, and a longer timeout would make the detector wait longer
 whenever the service hangs, because it waits for each answer.
 

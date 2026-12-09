@@ -39,6 +39,7 @@ pass "dashboard serves the app"
 ml=$(curl -sf "$ML/healthz") || fail "ML service at $ML did not answer"
 [ "$(echo "$ml" | json 'typeof j.warmupMs')" = "number" ] || fail "ML service is not warmed up: $ml"
 [ "$(echo "$ml" | json 'j.nativeThreads')" = "1" ] || fail "ML service runs native libraries multi-threaded (plan item 33): $ml"
+[ "$(echo "$ml" | json 'j.gcFrozen > 1000')" = "true" ] || fail "ML service did not freeze its start-up objects out of the garbage collector (plan item 33): $ml"
 pass "ML service: $(echo "$ml" | json '`model ${j.modelVersion}, schema ${j.featureSchemaVersion}, warm-up ${j.warmupMs} ms`')"
 
 start=$(node -e 'console.log(new Date().toISOString())')

@@ -234,3 +234,13 @@ def test_native_libraries_run_single_threaded_after_the_model_is_loaded():
         t.start()
         t.join()
         assert seen["threads"] == 1
+
+
+def test_startup_objects_are_frozen_out_of_the_garbage_collector():
+    """Plan item 33: a full collection re-scanning the model and imports stalled requests for seconds."""
+    import gc
+
+    with TestClient(create_app(Scorer(FakeModel(), meta()))) as c:
+        frozen = c.get("/healthz").json()["gcFrozen"]
+        assert frozen == gc.get_freeze_count() and frozen > 1000
+    gc.unfreeze()  # leave the test process as it was
