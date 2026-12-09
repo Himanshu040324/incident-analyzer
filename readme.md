@@ -4,7 +4,11 @@
 
 A log-ingestion and incident-detection pipeline for distributed services. Services emit logs into Kafka; the backend indexes them in Elasticsearch, detects error bursts, deduplicates alerts, opens incidents in MongoDB, links related incidents by trace, and shows it all on a live React dashboard.
 
-> **Status:** working end-to-end on a local, simulated workload. It is a learning/portfolio project under active hardening, not production software. See [Known limitations](#known-limitations) and [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md).
+> **Status:** working end-to-end on a local, simulated workload. It is a learning/portfolio project, not production software. See [Known limitations](#known-limitations) and [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md).
+
+![Demo: payment-service breaks, incidents open, the drawer shows the model's confidence, the graph ranks payment-service as the root cause, the incident is acknowledged and resolved](docs/media/demo.gif)
+
+*64 s, recorded from the Docker stack with the simulator breaking `payment-service` and the detector in `shadow` mode (so incidents carry the model's score). For the recording `ML_TIMEOUT_MS` was 2000: the screen recorder slows this laptop enough that the default 300 ms trips the ML circuit breaker (see item 33 in the plan). Higher quality: [docs/media/demo.mp4](docs/media/demo.mp4).*
 
 ## What it does today
 
@@ -19,11 +23,11 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 | Incidents stored in MongoDB, live "new incident" events | Yes | `alertEngine.js`, `IncidentsPanel.jsx` |
 | Optional Slack notification | Yes (set `SLACK_WEBHOOK_URL`) | `alertEngine.js` |
 | Topology-aware incident linking (cause → effect), ranked root-cause candidates with confidence and reasons, graph view | Yes; correlation with a direction, ~88% top-1 on simulator chaos runs, see [Root-cause linking](#root-cause-linking) | `causalCore.js`, `topology.json`, `RootCauseGraph.jsx` |
-| Acknowledge / resolve incidents; idle incidents auto-resolve after `INCIDENT_IDLE_CLOSE_MS` (15 min) | Yes: Acknowledge / Resolve buttons in the incident drawer (needs `VITE_API_KEY`); the list does not refresh until reload | `PATCH /api/incidents/:id`, `IncidentDrawer.jsx`, `idleCloser.js` |
-| Labeled dataset generator for the future ML classifier (8 scenario types, split by scenario) | Yes, see [docs/dataset.md](docs/dataset.md) | `simulator/dataset.js` |
+| Acknowledge / resolve incidents; idle incidents auto-resolve after `INCIDENT_IDLE_CLOSE_MS` (15 min) | Yes: Acknowledge / Resolve buttons in the incident drawer (needs `VITE_API_KEY`); clicked through in a browser check (Chunk 17) | `PATCH /api/incidents/:id`, `IncidentDrawer.jsx`, `idleCloser.js` |
+| Labeled dataset generator for the ML classifier (8 scenario types, split by scenario; options for request rate, cold starts, background noise) | Yes, see [docs/dataset.md](docs/dataset.md) | `simulator/dataset.js` |
 | MTTR trend, leaderboard, summary analytics | API only, no UI | `GET /api/analytics/*` |
-| ML incident classifier: features, rule baselines, gradient boosting, held-out evaluation | Offline precision 0.92 / recall 0.99 on synthetic held-out scenarios, see [docs/ml-evaluation.md](docs/ml-evaluation.md) | `ml/` |
-| ML detector integration: FastAPI scoring service, `DETECTOR_MODE=rule\|shadow\|ml` with timeout, circuit breaker and rule fallback, "ML confidence" and false-alarm feedback in the dashboard | Built; live shadow run shows the model **flags outages later than the rule**, so the default stays `rule`. See [docs/ml-serving.md](docs/ml-serving.md) | `ml/serving/`, `backend/src/mlClient.js`, `detectorCore.js` |
+| ML incident classifier: features, rule baselines, gradient boosting, held-out evaluation | v1: offline precision 0.92 / recall 0.99 per error row. Measured as a pager would see it, v1 pages for most harmless scenarios; v2 (served optionally) cuts false pages to 45% (rule: 92.5%) at row precision 0.98. Synthetic data; see [docs/ml-evaluation.md](docs/ml-evaluation.md) | `ml/`, `ml/ttff.py` |
+| ML detector integration: FastAPI scoring service, `DETECTOR_MODE=rule\|shadow\|ml` with timeout, circuit breaker and rule fallback, "ML confidence" and false-alarm feedback in the dashboard | Built, with a start-up warm-up. Live, over 20 outages, the model flags later than the rule (median 3.0 s for v2, 5.2 s for v1, 0.8–1.4 s for the rule), so the default stays `rule`. See [docs/ml-serving.md](docs/ml-serving.md) | `ml/serving/`, `backend/src/mlClient.js`, `detectorCore.js` |
 | Simulator with a service dependency graph; chaos mode breaks one service and its callers fail because of it (press Enter, or use flags) | Yes | `simulator/` |
 
 ## Measured performance
@@ -142,13 +146,14 @@ Elasticsearch needs a minute to become ready on first start.
 ## Tests and CI
 
 ```bash
-cd backend && npm test        # Jest unit tests (no infrastructure needed)
+cd backend && npm test        # Jest: 365 tests (no infrastructure needed)
 cd backend && npm run lint
-cd simulator && npm test    # the request/failure planner (Node's built-in test runner)
+cd simulator && npm test      # request planner, scenarios, dataset generator (38 tests)
+cd ml && python -m pytest -q tests   # features, serving, metrics, time-to-first-flag (60 tests)
 cd frontend && npm run lint && npm run build
 ```
 
-GitHub Actions runs the same commands on every push to `master` and on every pull request. Coverage today: the window counter, fingerprinting/normalization, the alert-to-incident pipeline (including a concurrent-duplicate race test), the incident state machine, the notifier, and the incident HTTP routes (via supertest, with in-memory fakes for Mongo/Redis). There are no integration tests against real infrastructure yet.
+GitHub Actions runs these on every push to `master` and on every pull request, and builds the Docker images. Covered: window counter, fingerprinting, the alert-to-incident pipeline (including a concurrent-duplicate race), the incident state machine, indexer core (bulk, DLQ, retry), causal linking and root-cause ranking, API routes and middleware (supertest with in-memory fakes), the ML client's timeout and circuit breaker, and the Python feature code (no future leakage, parity with serving). **Not covered:** anything against real Kafka/ES/Mongo/Redis (that was checked by hand and by the live scripts in `backend/scripts/`), and the dashboard has no automated tests (a scripted browser check was run once, in Chunk 17).
 
 ## Root-cause linking
 
@@ -223,28 +228,32 @@ Stated plainly, because they matter more than the feature list:
 - **Ranking is hand-weighted and noise-sensitive.** Weights and thresholds were not learned from real incidents, and a routine error burst in a dependency can still be ranked above the real cause (most of the ~12% misses). Accuracy was measured on simulator traffic; the live check is only 7 runs, and overlapping outages (a second failure within 60 s) mix into one graph and are usually ranked wrong. See [docs/root-cause.md](docs/root-cause.md).
 - **Links appear a few seconds after an incident opens** (the link delay plus a sweep tick), not instantly.
 - **Links created by the old heuristic** (before topology-aware linking) are not removed from an existing database; they can connect incidents that were never related.
-- **The detector is a fixed threshold** (default: more than 5 errors per service per 60 s) with in-memory state; it resets on restart.
-- **The detector still groups by service, not by error type:** it counts all of a service's ERROR/CRITICAL logs in the window, and the incident is labelled with whichever message crossed the threshold. Fixing this properly belongs with the ML classifier work.
+- **The default detector is a fixed threshold** (more than 5 errors per service per 60 s; window state in Redis, so it survives restarts). In this simulator it fires on background noise much of the time: it would have paged for 92.5% of harmless test scenarios.
 - **A recurrence that arrives while the first alert is still being saved** is only counted in the Redis suppressed counter, not on the incident.
 - **The detector's window uses processing time, not event time.** After downtime, a backlog is counted as if it all just happened, which can raise a burst of alerts for old errors. Using the logs' own timestamps would fix this.
 - **The detector counts all of a service's errors together** and labels the incident with whichever message crossed the threshold (a service with three error messages can open up to three incidents).
 - **Retention deletion has not been observed,** only that the policy is accepted and attached (ILM runs every 10 minutes and the policy waits 7 days). Mongo incidents never expire.
-- **Verified live, with gaps.** The pipeline has been run against real Kafka/Elasticsearch/Redis/Mongo (live feed, DLQ routing, an Elasticsearch outage with zero lost offsets, backlog drain after a restart). Not yet verified: more than one partition or consumer instance (the local `logs.raw` topic only had 1 partition), and graceful SIGINT/SIGTERM shutdown (Windows cannot deliver those signals to Node).
+- **Verified live, with gaps.** Run against real Kafka/Elasticsearch/Redis/Mongo: live feed, DLQ routing, an Elasticsearch outage with zero lost offsets, backlog drain after a restart, 3 indexers each owning one partition, clean SIGTERM shutdown in the containers. Not verified: several detector instances at once, and a build from a clean machine.
 - **Partition count is not enforced:** `ensureTopics` creates `logs.raw` with 3 partitions but cannot change an existing topic; it logs a warning if the partition count is lower than configured.
 - **No DLQ tooling:** dead-lettered logs are kept but there is no UI or replay command.
 - **Live events can be lost:** Redis pub/sub does not buffer, so dashboards miss events while the API is down or reconnecting.
-- **API protection is basic.** One shared `API_KEY` guards `PATCH` (required when `NODE_ENV=production`); reads are open, there are no users or roles. The rate limiter (`RATE_LIMIT_MAX` per IP per window) lives in each API process's memory, so several instances each get their own budget, and behind a proxy `TRUST_PROXY` must be set or every client shares one IP. The security headers are a small hand-written subset of what `helmet` sets. `/api/logs` cannot page past 10 000 results (an Elasticsearch limit); narrow with `from`/`to`. The dashboard has no acknowledge/resolve button, so it never sends the key.
-- **Thin test coverage outside the alert path:** the log routes, analytics routes, graph BFS, indexer and causal linker have no tests, and nothing is tested against real Kafka/ES/Mongo/Redis.
-- **Dashboard gaps:** no UI for MTTR or analytics; the header's "Connected" indicator is static; after acknowledging/resolving, the incident list only updates on reload.
+- **API protection is basic.** One shared `API_KEY` guards `PATCH` (required when `NODE_ENV=production`); reads are open, there are no users or roles. The rate limiter (`RATE_LIMIT_MAX` per IP per window) lives in each API process's memory, so several instances each get their own budget, and behind a proxy `TRUST_PROXY` must be set or every client shares one IP. The security headers are a small hand-written subset of what `helmet` sets. `/api/logs` cannot page past 10 000 results (an Elasticsearch limit); narrow with `from`/`to`. The dashboard's key is baked into its build (`VITE_API_KEY`), so anyone who can load the page can use it.
+- **No integration tests against real infrastructure;** see [Tests and CI](#tests-and-ci).
+- **Dashboard gaps:** no UI for MTTR or analytics; no automated UI tests.
+- **The ML call can time out under load on this laptop:** the service answers in p99 82 ms on its own, but with the whole stack busy, three slow calls in a row open the circuit breaker and the rule answers alone for 10 s (`ML_TIMEOUT_MS`, plan item 33).
 - **The ML detector is slower than the rule at spotting some outages.** v1 took 7–35 s against the rule's 1–5 s. A retrained v2 pages fast-failing services within 0.5–4 s and cuts false pages from 78% to 45% of noise scenarios, but it still never pages a service failing at 1 request/s within 40 s, and it missed the bar set before training. Live, over 20 outages, the rule flags in 0.8 s (median) / 3.4 s (p95), v1 in 5.2 s / 20.4 s and v2 in 3.0 s / 21.6 s ([docs/ml-serving.md](docs/ml-serving.md#warm-up-and-the-live-re-run-chunk-16b-2026-12-09)). So v1 stays served and `DETECTOR_MODE` defaults to `rule`. Everything is simulator data. See [docs/ml-evaluation.md](docs/ml-evaluation.md#v2-time-to-first-flag-chunk-16a-2026-12-09).
 - **Benchmarks are from one laptop and vary run to run** (one run stalled); see [docs/benchmarks.md](docs/benchmarks.md).
-- **No demo video/GIF yet.**
+Open items with their status are tracked in section 4b of [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md).
 
-These are the targets of [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md).
+## Future work
 
-## Roadmap
+The plan's nine phases are done (see the final review at the end of [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md)). The next steps with the most value, in order:
 
-Correctness fixes and tests, a process split with robust ingestion, topology-aware root-cause ranking, an ML classifier that separates real incidents from routine error noise, API hardening, Docker packaging and benchmarks. Details and ordering are in [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md).
+1. **Hybrid detection:** let the rule page at once and use the model only to suppress or confirm. v2's row precision (0.98) suits that role better than paging on its own.
+2. **Group overlapping outages before ranking root causes** (live: 3 of 8 correct when two outages overlap).
+3. **Retrain from analyst feedback** (the False alarm / Real incident buttons already store it).
+4. **Event-time windows** in the detector, and a shared rate limiter for several API instances.
+5. **Integration tests** against real infrastructure (Testcontainers) and a benchmark on a bigger machine.
 
 ## License
 

@@ -12,6 +12,7 @@ x-node-env: &node-env
   ML_SERVICE_URL: http://ml:8100
   DETECTOR_MODE: ${DETECTOR_MODE:-rule}
   ML_FEATURE_SCHEMA_VERSION: ${ML_FEATURE_SCHEMA_VERSION:-1} # must match the served model (v1: 1, v2: 2)
+  ML_TIMEOUT_MS: ${ML_TIMEOUT_MS:-300} # per ML call; on a busy laptop 300 ms trips the breaker (item 33)
   LOG_LEVEL: ${LOG_LEVEL:-info}
   API_KEY: ${API_KEY:-dev-key-change-me}
   CORS_ORIGIN: http://localhost:8080

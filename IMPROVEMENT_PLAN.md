@@ -301,7 +301,7 @@ Things found along the way that are **not done yet**. Tick them off when fixed.
 | 24 | [ ] Port 8000 is occupied on the dev machine by an unknown process; ML service uses 8100, Zookeeper `ruok` needed whitelisting | Environment quirks to know when debugging | Documented |
 | 25 | [ ] Benchmark results vary up to 10x between identical runs; one 2,000/s run stalled the producer and counted 200 duplicate docs | Numbers are only indicative; cause (3.9 GB Docker memory, GC?) not isolated; producer is not idempotent | Rerun on a bigger machine; enable idempotent producer |
 | 26 | [x] (chunk 16b: start-up warm-up on a throwaway scorer + detector /healthz check; first predict 578 ms -> 21-62 ms; live TTFF measured, 20 outages: rule 0.8 s / 3.4 s, v1 5.2 s / 20.4 s, v2 3.0 s / 21.6 s median/p95; see docs/ml-serving.md) `DETECTOR_MODE=ml` probe was served by the rule fallback (ML first call exceeded 300 ms in the container; model flagged nothing on cold bursts) | The ML detector time-to-incident has not been measured; container warm-up needs a startup self-test call | With items 16-17 |
-| 27 | [ ] Demo GIF/video, final review pass, live root-cause accuracy re-measure (item 10) not done | Remaining Phase 9 / 14 items | Next session |
+| 27 | [x] (chunk 18: docs/media/demo.gif + demo.mp4, final review below; live root-cause re-measure done in chunk 15, see item 10) Demo GIF/video, final review pass, live root-cause accuracy re-measure (item 10) not done | Remaining Phase 9 / 14 items | Next session |
 | 28 | [~] (chunk 17: list now drops acknowledged/resolved incidents at once; API key still bundled) Dashboard incident list doesn't refresh after acknowledge/resolve; API key bundled in frontend | UX/auth gap | Later |
 | 29 | [ ] API rate limit (300/min/IP) throttles pollers such as the probe tool | Load tools must poll slowly or raise `RATE_LIMIT_MAX` | Documented |
 | 30 | [~] (chunk 17: UI part done, 13/13 browser checks in headless Edge: list, drawer, ML confidence, acknowledge, resolve, 409 across two tabs, feedback both ways, API-down error state, Retry, reconnect; found and fixed a stale dashboard image and a hard-coded "Connected"/"Live" indicator. ES bulk timings and 3-indexer benchmark still open) New dashboard buttons (acknowledge/resolve, feedback) and loading/error states were built and linted but never clicked in a browser; ES bulk timings and a 3-indexer benchmark not measured | UI behaviour unverified; benchmark incomplete | Next session |
@@ -372,6 +372,8 @@ I drive the dashboard with a headless Playwright script kept in the scratchpad (
 3. **Final review pass** against section 1 goals and Phases 1–9: a short table (goal, met / partial / not, evidence) at the end of this file; open items 4b updated with honest statuses.
 4. Lint + all tests (backend, simulator, ml) green; one commit.
 
+> **Status (18, 2026-12-09):** done. Demo recorded (64 s; `ML_TIMEOUT_MS=2000` during recording, see README), README checked line by line (8 stale claims fixed), final review below.
+
 ### What stays out of scope
 Items 7, 18, 19, 21, 22, 25, 31, 32 (documented limits, not fixed here).
 
@@ -387,3 +389,25 @@ Items 7, 18, 19, 21, 22, 25, 31, 32 (documented limits, not fixed here).
 | Chunks 13–14 | ~88 | One-command run, measured numbers, polish |
 
 The ML feature only adds value if its evaluation is honest (held-out scenarios, a rule baseline, documented limits). A flashy model with inflated metrics scores *lower* with a careful reviewer than no model at all.
+
+---
+
+## 6. Final review (Chunk 18, 2026-12-09)
+
+Each goal from section 1 against what the repository shows today. "Met" means the evidence is in the repo and was checked in this review; where a goal is met only in part, the gap is named.
+
+| Goal | Verdict | Evidence | Gap |
+|---|---|---|---|
+| G1 Truthful docs | **Met** | README re-read against the code in Chunk 18; 8 stale statements fixed (in-memory detector state, unverified partitions/SIGTERM, missing dashboard buttons, static "Connected", test coverage, no demo, duplicate bullet, roadmap). Every number links to the doc it comes from | Docs describe a simulator; nothing is measured on real production logs |
+| G2 Correctness under concurrency and failure | **Met** | Atomic dedup (`SET NX EX`) with a concurrent-duplicate test; stable fingerprints; state machine with 409 on races (also clicked in a browser across two tabs, Chunk 17); create-then-notify order | A recurrence that arrives while the first alert is being saved only bumps the Redis counter |
+| G3 Defensible root cause | **Partly met** | Topology-aware, time-bounded linking; ranked candidates with confidence and reasons; offline 88.5% top-1 over 200 runs vs 25.5% baseline; live 6/7 with quiet gaps; limits in docs/root-cause.md | Overlapping outages: live 3/8 (item 31); live sample is 7 runs (item 32) |
+| G4 Robust, scalable pipeline | **Met** | Three processes; bulk + idempotent ids + DLQ + retry/backoff; 70 s ES outage with 0 lost offsets; 3 indexers on 3 partitions; SIGTERM clean in containers | Several detectors at once untested (21); no DLQ replay tooling; pub/sub drops live events during API restarts |
+| G5 ML classifier beats the rule, measured honestly | **Partly met** | Beats the rule on precision and false pages: row precision 0.98 vs 0.54, harmless scenarios paged 45% vs 92.5% (v2, synthetic test). Honest measurement: held-out by scenario, rule baselines, a time-to-first-flag metric added when row metrics hid the delay, a pre-set bar reported as missed | Loses on time to first flag: live median 3.0 s (v2) / 5.2 s (v1) vs ~1 s for the rule; never pages a 1 request/s failure within 40 s. Not the default detector. All data synthetic |
+| G6 Tests + CI | **Met** | 463 automated tests (backend 365, simulator 38, ML 60); CI runs lint, tests and Docker builds | No integration tests against real infrastructure; no automated UI tests; CI Docker job not yet seen running on GitHub (item 20) |
+| G7 Hardening | **Met** | Central config with fail-fast validation; input validation; pagination with caps; API key on mutations; rate limiting; security headers; `/healthz` and `/readyz`; Mongo indexes; ES retention policy | Hand-written instead of zod/helmet (item 9, optional); one shared key bundled in the dashboard; per-process rate limiter (item 7) |
+| G8 Measured performance | **Partly met** | docs/benchmarks.md: ~1,000 logs/s sustained, p50 ~200 ms to dashboard, ~100 ms burst-to-incident, machine spec recorded; live ML latency and TTFF (docs/ml-serving.md) | One laptop with 3.9 GB for Docker; up to 10x variance and one stalled run (25); ES bulk timings and a 3-indexer throughput run not measured (30) |
+
+**Phases:** 1–9 all delivered (chunks 1–18). Items left open are listed in section 4b with their reasons; none of them is hidden in the README.
+
+**Overall:** the project now does what its README says and says what it does not do. Its two weakest claims are the ML classifier (more precise than the rule, but slower to page, so not the default) and root-cause ranking when outages overlap. Both are documented as limits with measurements, which was the point of the plan ("a flashy model with inflated metrics scores lower ... than no model at all").
+
