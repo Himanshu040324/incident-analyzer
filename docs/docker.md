@@ -34,7 +34,7 @@ Settings you can override from the shell or a `.env` next to `docker-compose.yml
 
 ## Honest limits
 
-- **Not tested from a clean machine** (images were built here with warm caches). The ML image takes ~100 s to build because of pandas and scikit-learn.
+- **Tested from a clean machine on every push:** the CI job `compose-smoke` runs `docker compose up -d --build --wait` on a fresh GitHub runner (no images, volumes or cache), then `scripts/compose-smoke.sh`: `/readyz` sees all four dependencies, the dashboard and the warmed-up ML service answer, and a simulated payment-service outage must reach Elasticsearch and open an incident. First run: stack healthy after 105 s, whole job 2 min 56 s. Run the same check locally with `bash scripts/compose-smoke.sh` (needs `npm ci` in `simulator/`).
 - **The compose recreate wiped the old dev Elasticsearch and Kafka state** (no volumes for them; Mongo's volume was kept). The legacy `logs` index went with it, which closes that open item, but by side effect, not by a migration.
 - `logs.raw` kept 1 partition in an existing Kafka volume; it was raised to 3 by hand (`kafka-topics --alter`). A fresh volume gets 3 from `ensureTopics`. Partition count only grows; keys re-map for new messages.
 - The ML service is a **single instance** (its state is in memory), so don't scale `ml`. The rate limiter is still per-process (open item 7), so scaling `api` multiplies the budget.
