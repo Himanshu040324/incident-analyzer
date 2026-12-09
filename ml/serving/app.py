@@ -10,6 +10,7 @@ Start-up scores a synthetic burst on a throwaway scorer (Scorer.warm_up) before 
 accepts connections, so the first real request is not the slow one; the compose health check
 therefore turns healthy only once the model is warm.
 """
+import gc
 import logging
 import os
 import threading
@@ -70,6 +71,12 @@ def create_app(scorer: Scorer | None = None) -> FastAPI:
         s = get_scorer()  # fail at startup, not on the first request, if the model and code disagree
         _limit_this_thread()  # the start-up thread runs the warm-up
         state["warmup_ms"] = round(s.warm_up(), 1)
+        # Move everything that exists now (imports, the model, ~120k objects) out of the garbage
+        # collector's view. They live as long as the process, yet a full collection re-scanned
+        # them every time: 85 ms to 1.8 s on a laptop, 6.9 s in a busy container, in the middle of
+        # a request (plan item 33). Afterwards a full collection only scans objects made since.
+        gc.collect()
+        gc.freeze()
         logging.getLogger("uvicorn.error").info("model %s warm in %.0f ms", s.version, state["warmup_ms"])
         yield
 
@@ -86,7 +93,7 @@ def create_app(scorer: Scorer | None = None) -> FastAPI:
         s = get_scorer()
         _limit_this_thread()
         threads = _native_threads()  # as a request thread sees it
-        return {"status": "ok", "modelVersion": s.version, "featureSchemaVersion": s.schema, "threshold": s.threshold, "warmupMs": state["warmup_ms"], "nativeThreads": threads}
+        return {"status": "ok", "modelVersion": s.version, "featureSchemaVersion": s.schema, "threshold": s.threshold, "warmupMs": state["warmup_ms"], "nativeThreads": threads, "gcFrozen": gc.get_freeze_count()}
 
     @app.get("/stats")
     def stats():
