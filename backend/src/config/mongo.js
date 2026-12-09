@@ -1,17 +1,34 @@
-const { MongoClient } = require('mongodb');
-const client = new MongoClient('mongodb://localhost:27017');
+const { MongoClient } = require("mongodb");
+const config = require("./env");
+const logger = require("../logger");
+const { ensureIndexes } = require("./indexes");
+
+const client = new MongoClient(config.mongo.uri);
+
 let db;
 
 async function connectMongo() {
   await client.connect();
-  db = client.db('incident-analyzer');
-  console.log('✅ Connected to MongoDB');
+
+  db = client.db(config.mongo.dbName);
+
+  await ensureIndexes(db);
+
+  logger.info("Connected to MongoDB");
+
   return db;
+}
+
+async function closeMongo() {
+  await client.close();
+  db = undefined;
 }
 
 function getDb() {
-  if (!db) throw new Error('MongoDB not initialized — call connectMongo() first');
+  if (!db)
+    throw new Error("MongoDB not initialized — call connectMongo() first");
+
   return db;
 }
 
-module.exports = { connectMongo, getDb };
+module.exports = { connectMongo, closeMongo, getDb };

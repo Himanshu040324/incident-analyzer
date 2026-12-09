@@ -1,11 +1,23 @@
+// import 
 const crypto = require("crypto");
 
+// all micro services in system (on the microservices logs/errors occurs)
 const SERVICES = {
+  "api-gateway": {
+    errors: [
+      "Rate limiter backend unavailable",
+      "TLS handshake failed with client",
+      "Request routing table out of date",
+    ],
+    warns: ["Slow upstream response >2s", "Request queue depth high"],
+    infos: ["Request routed", "Health check passed"],
+  },
+
   "order-service": {
     errors: [
       "Failed to create order: DB write timeout",
       "Order validation failed: invalid SKU",
-      "Upstream inventory service unavailable",
+      "Inventory reservation conflict",
     ],
     warns: ["Order processing slow: >2s", "Retry attempt 2/3"],
     infos: ["Order created successfully", "Order status updated"],
@@ -35,7 +47,7 @@ const SERVICES = {
     errors: [
       "Delivery partner API timeout",
       "GPS coordinates out of range",
-      "Upstream payment-service failed",
+      "Delivery slot allocation failed",
     ],
     warns: ["Delivery delayed >15min", "Driver location stale"],
     infos: ["Delivery assigned", "Delivery completed"],
@@ -47,7 +59,8 @@ function generateTraceId() {
   return crypto.randomUUID();
 }
 
-function generateLog(serviceName, level, traceId = generateTraceId()) {
+// `messageOverride` is used for cascading failures ("Upstream payment-service failed").
+function generateLog(serviceName, level, traceId = generateTraceId(), messageOverride = null) {
   const pool = SERVICES[serviceName];
 
   const messages = {
@@ -59,7 +72,7 @@ function generateLog(serviceName, level, traceId = generateTraceId()) {
 
   const messagePool = messages[level] || pool.infos;
   const message =
-    messagePool[Math.floor(Math.random() * messagePool.length)];
+    messageOverride ?? messagePool[Math.floor(Math.random() * messagePool.length)];
 
   return {
     service: serviceName,

@@ -1,81 +1,29 @@
-const crypto = require('crypto');
-const redisClient = require('./config/redis');
-const axios = require('axios');
-const { getDb } = require('./config/mongo');
+// Production wiring for the alert pipeline. Logic lives in alertProcessor.js.
+const axios = require("axios");
+const config = require("./config/env");
+const logger = require("./logger");
+const redisClient = require("./config/redis");
+const { getDb } = require("./config/mongo");
+const { createEventPublisher } = require("./events");
+const { createNotifier } = require("./notifier");
+const { createAlertProcessor } = require("./alertProcessor");
+const { buildFingerprint } = require("./fingerprint");
 
-const DEDUP_TTL = Number(process.env.DEDUP_TTL_SECONDS || 300);
+const publishEvent = createEventPublisher({ redis: redisClient, logger });
 
-const { getIo } = require('./socket');
+const notify = createNotifier({
+  slackWebhookUrl: config.slackWebhookUrl,
+  httpPost: (url, body) => axios.post(url, body),
+  publish: publishEvent,
+  logger,
+});
 
-function buildFingerprint(alert) {
-  const key = `${alert.service}:${alert.errorType}:${alert.severity}`;
-  return crypto.createHash('md5').update(key).digest('hex');
-}
-
-// step 5
-async function incrementSuppressionCounter(fingerprint) {
-  await redisClient.incr(`suppressed:${fingerprint}`);
-  await redisClient.expire(`suppressed:${fingerprint}`, 3600); // keep 1hr for dashboard
-}
-
-async function processAlert(alert) {
-  const fingerprint = buildFingerprint(alert);
-  const redisKey = `alert:${fingerprint}`;
-
-  const exists = await redisClient.get(redisKey);
-  if (exists) {
-    console.log(`[SUPPRESSED] ${alert.service} - ${alert.errorType}`);
-    await incrementSuppressionCounter(fingerprint);
-    return;
-  }
-
-  // New incident — fire it, then lock the fingerprint
-  await fireAlert(alert, fingerprint);
-
-  // SET + EXPIRE atomically — avoids the crash-between-two-commands race condition
-  await redisClient.set(redisKey, JSON.stringify({
-    firedAt: Date.now(),
-    service: alert.service,
-    errorType: alert.errorType,
-  }), 'EX', DEDUP_TTL);
-
-  await createIncident(alert, fingerprint);
-}
-
-
-// step 6 
-async function createIncident(alert, fingerprint) {
-  const db = getDb();
-  await db.collection('incidents').insertOne({
-    fingerprint,
-    service: alert.service,
-    errorType: alert.errorType,
-    severity: alert.severity,
-    message: alert.message,
-    firstSeenAt: new Date(alert.timestamp),
-    acknowledgedAt: null,
-    resolvedAt: null,
-    count: alert.count,
-    traceIds: alert.traceIds,
-    status: "open",
-    createdAt: new Date(),
-  });
-}
-
-async function fireAlert(alert, fingerprint) {
-  console.log(`🚨 [ALERT] ${alert.service} — ${alert.errorType} (${alert.severity})`);
-
-  try {
-    await axios.post(process.env.SLACK_WEBHOOK_URL, {
-      text: `🚨 *${alert.severity}* incident on *${alert.service}*\n> ${alert.message}\n${alert.count} occurrences in the last window.`,
-    });
-  } catch (err) {
-    console.error('❌ Slack post failed:', err.message);
-  }
-
-  try {
-    getIo().emit('new-incident', { ...alert, fingerprint });
-  } catch (e) {}
-}
+const { processAlert } = createAlertProcessor({
+  redis: redisClient,
+  getCollection: () => getDb().collection("incidents"),
+  notify,
+  logger,
+  dedupTtlSeconds: config.detector.dedupTtlSeconds,
+});
 
 module.exports = { processAlert, buildFingerprint };

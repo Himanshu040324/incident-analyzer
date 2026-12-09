@@ -1,69 +1,102 @@
+// Kafka consumer feeding the burst detector. Runs as its own process (see apps/detector.js).
+// Logic lives in detectorCore.js / windowCounter.js; this file wires the real clients.
 const { Kafka } = require("kafkajs");
 const { processAlert } = require("./alertEngine");
-const { connectMongo } = require("./config/mongo");
+const { createWindowCounter, createRedisWindowStore } = require("./windowCounter");
+const { createDetector } = require("./detectorCore");
+const { createMlClient } = require("./mlClient");
+const { DECISIONS_KEY } = require("./detectorDecisions");
+const { createLinkSweeper } = require("./linkSweeper");
+const { linkCausalIncidents } = require("./causalLinker");
+const { createIdleCloser, idleFilter, CLOSE_UPDATE } = require("./idleCloser");
+const { getDb } = require("./config/mongo");
+const { esClient } = require("./config/elasticsearch");
+const { connectMongo, closeMongo } = require("./config/mongo");
+const redisClient = require("./config/redis");
+const config = require("./config/env");
+const logger = require("./logger");
 
-const kafka = new Kafka({ brokers: ["localhost:9092"] });
-const consumer = kafka.consumer({ groupId: "anomaly-detector-group" });
+const kafka = new Kafka({ brokers: config.kafka.brokers });
+const consumer = kafka.consumer({ groupId: config.kafka.detectorGroupId });
 
-const WINDOW_MS = Number(process.env.WINDOW_MS || 60000);
-const ERROR_THRESHOLD = Number(process.env.ERROR_THRESHOLD || 5);
+// Window state lives in Redis, so a restart or rebalance doesn't forget recent errors.
+const windowCounter = createWindowCounter({
+  store: createRedisWindowStore(redisClient),
+  windowMs: config.detector.windowMs,
+  threshold: config.detector.errorThreshold,
+});
 
-// service -> array of { time, message, traceId, level }
-const errorWindows = new Map();
+// The ML service is only contacted in shadow/ml mode; in rule mode no client is built at all.
+const mlClient =
+  config.detector.mode === "rule"
+    ? null
+    : createMlClient({
+        url: config.ml.url,
+        timeoutMs: config.ml.timeoutMs,
+        featureSchemaVersion: config.ml.featureSchemaVersion,
+        failureThreshold: config.ml.breakerFailures,
+        cooldownMs: config.ml.breakerCooldownMs,
+        logger,
+      });
 
-function pruneOld(entries, now) {
-  return entries.filter((e) => now - e.time <= WINDOW_MS);
-}
+const detector = createDetector({
+  windowCounter,
+  processAlert,
+  logger,
+  mode: config.detector.mode,
+  mlClient,
+  recordDecision: (outcome) => redisClient.hincrby(DECISIONS_KEY, outcome, 1),
+});
+
+// Root-cause linking runs a few seconds after an incident opens (see linkSweeper.js).
+const incidents = () => getDb().collection("incidents");
+const sweeper = createLinkSweeper({
+  findDue: () =>
+    incidents()
+      .find({ linkedAt: { $type: "null" }, createdAt: { $lte: new Date(Date.now() - config.causal.linkDelayMs) } })
+      .sort({ createdAt: 1 })
+      .limit(20)
+      .toArray(),
+  link: linkCausalIncidents,
+  markLinked: (id) => incidents().updateOne({ _id: id }, { $set: { linkedAt: new Date() } }),
+  intervalMs: config.causal.sweepIntervalMs,
+  logger,
+});
+
+// Incidents with no activity for INCIDENT_IDLE_CLOSE_MS are resolved automatically.
+const idleCloser = createIdleCloser({
+  close: async (cutoff) => (await incidents().updateMany(idleFilter(cutoff), CLOSE_UPDATE)).modifiedCount,
+  idleMs: config.incidents.idleCloseMs,
+  intervalMs: config.incidents.idleSweepIntervalMs,
+  logger,
+});
 
 async function run() {
-  // Connect to MongoDB before processing alerts
   await connectMongo();
-
+  sweeper.start();
+  idleCloser.start();
   await consumer.connect();
-  await consumer.subscribe({ topic: "logs.raw", fromBeginning: false });
+  await consumer.subscribe({ topic: config.kafka.topic, fromBeginning: config.kafka.detectorFromBeginning });
 
-  console.log(
-    `🕵️ Anomaly detector watching for >${ERROR_THRESHOLD} errors / ${WINDOW_MS / 1000}s per service...\n`
+  logger.info(`Detector mode: ${config.detector.mode}${mlClient ? ` (ML service ${config.ml.url}, timeout ${config.ml.timeoutMs} ms)` : ""}`);
+  if (mlClient) await mlClient.warmUp(); // never throws; see mlClient.js
+  logger.info(
+    `Anomaly detector watching for >${config.detector.errorThreshold} errors / ${config.detector.windowMs / 1000}s per service`,
   );
 
   await consumer.run({
-    eachMessage: async ({ message }) => {
-      const log = JSON.parse(message.value.toString());
-
-      // Only consider ERROR and CRITICAL logs
-      if (log.level !== "ERROR" && log.level !== "CRITICAL") return;
-
-      const now = Date.now();
-
-      const existing = errorWindows.get(log.service) || [];
-      const pruned = pruneOld(existing, now);
-
-      pruned.push({
-        time: now,
-        message: log.message,
-        traceId: log.traceId,
-        level: log.level,
-      });
-
-      errorWindows.set(log.service, pruned);
-
-      if (pruned.length > ERROR_THRESHOLD) {
-        const alert = {
-          service: log.service,
-          errorType: log.message, // Message acts as error type
-          severity: pruned.some((e) => e.level === "CRITICAL")
-            ? "CRITICAL"
-            : "WARNING",
-          message: log.message,
-          timestamp: new Date().toISOString(),
-          count: pruned.length,
-          traceIds: pruned.slice(-5).map((e) => e.traceId),
-        };
-
-        await processAlert(alert);
-      }
-    },
+    eachMessage: async ({ partition, message }) =>
+      detector.handleMessage({ value: message.value, partition, offset: message.offset }),
   });
 }
 
-module.exports = { run };
+async function stop() {
+  await consumer.disconnect();
+  await sweeper.stop();
+  await idleCloser.stop();
+  await esClient.close();
+  await closeMongo();
+  await redisClient.quit();
+}
+
+module.exports = { run, stop };

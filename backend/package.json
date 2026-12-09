@@ -4,10 +4,15 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "consumer": "node src/consumer.js",
-    "api": "node src/server.js",
-    "anomaly": "node src/anomalyDetector.js"
+    "test": "jest",
+    "api": "node src/apps/api.js",
+    "test:coverage": "jest --coverage",
+    "eval:root-cause": "node scripts/evalRootCause.js",
+    "eval:root-cause:live": "node scripts/liveRootCause.js",
+    "lint": "eslint .",
+    "indexer": "node src/apps/indexer.js",
+    "detector": "node src/apps/detector.js",
+    "dev": "concurrently -k -n api,indexer,detector -c cyan,green,yellow \"npm:api\" \"npm:indexer\" \"npm:detector\""
   },
   "keywords": [],
   "author": "",
@@ -22,6 +27,23 @@
     "ioredis": "^5.11.1",
     "kafkajs": "^2.2.4",
     "mongodb": "^7.4.0",
+    "pino": "^10.4.0",
+    "pino-pretty": "^13.2.0",
     "socket.io": "^4.8.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "concurrently": "^10.1.0",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "ioredis-mock": "^9.0.0",
+    "jest": "^30.5.2",
+    "supertest": "^7.3.2"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "**/test/**/*.test.js"
+    ]
   }
 }

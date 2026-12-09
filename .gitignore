@@ -1,14 +1,15 @@
 node_modules/
 .env
 dist/
+coverage/
+*.log
+.DS_Store
 
-# Link - https://claude.ai/share/103db2e3-ff64-447d-95e1-670ea22a41d8
+# ML artifacts (added in Phase 7)
+ml/data/
+ml/**/__pycache__/
 
-# Terminal 1
-docker compose up -d
-# Terminal 2
-node simulator/index.js
-# Terminal 3 (now runs everything — API, sockets, ES consumer, anomaly detector)
-node backend/src/server.js
-# Terminal 4
-cd frontend && npm run devc
+ml/.venv/
+ml/.pytest_cache/
+ml/data_seed*/
+ml/data_v*/
