@@ -108,10 +108,42 @@ outage** (background noise), so part of its speed is that it fires most of the t
 [ml-evaluation.md](ml-evaluation.md#v2-time-to-first-flag-chunk-16a-2026-12-09)).
 
 **Remaining unavailability is not start-up.** Every "model unavailable" burst was one circuit-breaker opening: three calls
-over 300 ms in a row under full-stack load at the fastest rate, then 10 s of rule-only answers. The service alone never
-exceeded 117 ms, so these are stalls of the whole 3.7 GB Docker VM (compare item 25). Raising `ML_TIMEOUT_MS` or the breaker
-threshold would hide most of them; not changed here, because the cause is the test machine, not shown to be the service.
+over 300 ms in a row under full-stack load, then 10 s of rule-only answers. The cause was found afterwards (next section).
 
 **Decision:** neither model is close to the rule's time to first flag live, so `DETECTOR_MODE` stays `rule` and
 `MODEL_VERSION` stays `v1`. To repeat the v2 run: `MODEL_VERSION=v2 ML_FEATURE_SCHEMA_VERSION=2 DETECTOR_MODE=shadow LOG_LEVEL=debug docker compose up -d ml detector`
 (one command: see [docker.md](docker.md)), then `node backend/scripts/liveShadowDelay.js`.
+
+## Item 33: the ML service used every CPU (2026-12-09)
+
+**Symptom.** Under full-stack load the detector's ML calls timed out three in a row, the circuit breaker opened, and the rule
+answered alone for 10 s: 148 missing answers during the 20 live outages above, and 241 of 247 while the demo was being recorded.
+
+**Measured, not guessed.** The service now returns its own scoring time (`x-process-ms` header, and logs calls over 100 ms);
+the client keeps a rolling latency summary; at `LOG_LEVEL=debug` the detector logs its event-loop delay and that summary
+every 10 s. Under load (150 ms between requests, an outage) the scoring time itself was ~150 ms (p50) and the ML container
+used **280–380% CPU**, more than Kafka or Elasticsearch, for a few small batches a second.
+
+**Cause.** `threadpool_limits(1)` ran before the model was loaded, and a limit only reaches native libraries already loaded.
+In the container OpenBLAS (twice) and OpenMP each ran **12 threads**, one per CPU of the Docker VM, so every prediction fanned
+out over all CPUs and competed with Kafka and Elasticsearch. **Fix:** `OMP_NUM_THREADS=1` / `OPENBLAS_NUM_THREADS=1` in the
+image, the limit applied again after the model loads, and `/healthz` reports `nativeThreads` (the CI smoke test asserts 1).
+
+| Same load | Before | After |
+|---|---|---|
+| Fast outage traffic, 60 s: ML unavailable | 632 of 656 decisions | **1 of 652** |
+| Same with the dashboard open in Edge | 241 of 247 (demo recording) | **4 of 596** |
+| ML container CPU | 280–380% | 36–99% |
+| Call time p50 / detector event-loop p99 | ~158 ms / up to 295 ms | **~34 ms / 26–75 ms** |
+| 20 live outages (`liveShadowDelay.js`): unavailable, all decisions | 301 of 4,281 (7.0%) | **92 of 4,279 (2.1%)** |
+| ... during the outages | 148, spread over runs | 54, in **2 of 20** outages |
+
+Raw data: `docs/benchmark-data/live-shadow-v1.json` (before) and `live-shadow-v1-threads-fixed.json` (after).
+
+**What is left.** The 54 come from three breaker openings in two runs, caused by rare multi-second stalls inside the service
+(one call took 6.9 s to score a 120-log batch); their cause is not isolated. **Defaults are unchanged** (`ML_TIMEOUT_MS=300`,
+3 failures, 10 s cooldown): with the cause fixed, timeouts are rare, and a longer timeout would make the detector wait longer
+whenever the service hangs, because it waits for each answer.
+
+**What did not change:** v1's time to first flag (median 6.2 s, p95 25.8 s in the re-run vs 5.2 s / 20.4 s before; within
+run-to-run noise). The delay is the model, not the infrastructure (see the v2 section of [ml-evaluation.md](ml-evaluation.md#v2-time-to-first-flag-chunk-16a-2026-12-09)).
