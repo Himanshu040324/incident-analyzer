@@ -13,3 +13,6 @@ ml/.venv/
 ml/.pytest_cache/
 ml/data_seed*/
 ml/data_v*/
+
+# local database backups (cleanupLegacyLinks.js --backup); never commit data
+db-backups/
