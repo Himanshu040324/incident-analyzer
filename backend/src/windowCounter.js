@@ -16,6 +16,7 @@
 // Entries are keyed by `entry.id` (Kafka partition-offset in production), so the
 // same message delivered twice is counted once. This makes at-least-once delivery safe.
 const crypto = require("crypto");
+const { normalizeMessage } = require("./fingerprint");
 
 // In-memory store: tests and local single-process use.
 function createMemoryWindowStore() {
@@ -101,7 +102,15 @@ function createWindowCounter({ store, windowMs, threshold, now = Date.now, maxFu
 }
 
 // Build the alert payload for a service whose window has been exceeded.
+// The sampled traces are the incident's evidence for root-cause linking, so they come from
+// errors of the SAME type as the one that fired (normalised message), not from whatever else the
+// service logged in the window: an "Upstream payment-service failed" incident that sampled the
+// service's routine errors got weak links to its real cause (open item 31). The window itself
+// still counts every error of the service. Falls back to all entries if none match.
 function buildAlert(service, log, entries, timestamp = new Date().toISOString()) {
+  const type = normalizeMessage(log.message);
+  const same = entries.filter((e) => normalizeMessage(e.message) === type);
+  const sample = (same.length ? same : entries).slice(-5);
   return {
     service,
     errorType: log.message, // message acts as the error type (normalized in fingerprint.js)
@@ -109,10 +118,10 @@ function buildAlert(service, log, entries, timestamp = new Date().toISOString())
     message: log.message,
     timestamp,
     count: entries.length,
-    traceIds: entries.slice(-5).map((e) => e.traceId),
+    traceIds: sample.map((e) => e.traceId),
     // When each of those traces failed in THIS service. Root-cause linking needs it to
     // check that a dependency's error came first.
-    traces: entries.slice(-5).map((e) => ({
+    traces: sample.map((e) => ({
       traceId: e.traceId,
       timestamp: e.timestamp ?? new Date(e.time).toISOString(),
     })),
