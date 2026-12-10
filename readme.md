@@ -22,7 +22,7 @@ A log-ingestion and incident-detection pipeline for distributed services. Servic
 | Alert deduplication (atomic Redis `SET NX EX`) + suppressed counter; recurrences update the open incident | Yes | `backend/src/alertEngine.js` |
 | Incidents stored in MongoDB, live "new incident" events | Yes | `alertEngine.js`, `IncidentsPanel.jsx` |
 | Optional Slack notification | Yes (set `SLACK_WEBHOOK_URL`) | `alertEngine.js` |
-| Topology-aware incident linking (cause → effect), ranked root-cause candidates with confidence and reasons, graph view | Yes; correlation with a direction: 88.5% top-1 offline (200 simulated runs), 52 of 52 live through the running stack when outages don't overlap; see [Root-cause linking](#root-cause-linking) | `causalCore.js`, `topology.json`, `RootCauseGraph.jsx` |
+| Topology-aware incident linking (cause → effect), ranked root-cause candidates with confidence and reasons, graph view | Yes; correlation with a direction: 90% top-1 offline (200 simulated runs), 51 of 52 live through the running stack one outage at a time, 44 of 48 live when two outages overlap; see [Root-cause linking](#root-cause-linking) | `causalCore.js`, `topology.json`, `RootCauseGraph.jsx` |
 | Acknowledge / resolve incidents; idle incidents auto-resolve after `INCIDENT_IDLE_CLOSE_MS` (15 min) | Yes: Acknowledge / Resolve buttons in the incident drawer (needs `VITE_API_KEY`); clicked through in a browser check (Chunk 17) | `PATCH /api/incidents/:id`, `IncidentDrawer.jsx`, `idleCloser.js` |
 | Labeled dataset generator for the ML classifier (8 scenario types, split by scenario; options for request rate, cold starts, background noise) | Yes, see [docs/dataset.md](docs/dataset.md) | `simulator/dataset.js` |
 | MTTR trend, leaderboard, summary analytics | API only, no UI | `GET /api/analytics/*` |
@@ -146,7 +146,7 @@ Elasticsearch needs a minute to become ready on first start.
 ## Tests and CI
 
 ```bash
-cd backend && npm test        # Jest: 400 tests (no infrastructure needed)
+cd backend && npm test        # Jest: 405 tests (no infrastructure needed)
 cd backend && npm run lint
 cd simulator && npm test      # request planner, scenarios, dataset generator (38 tests)
 cd ml && python -m pytest -q tests   # features, serving, metrics, time-to-first-flag, hybrid simulation (73 tests)
@@ -174,7 +174,7 @@ Linking runs a few seconds after an incident opens (`CAUSAL_LINK_DELAY_MS`), bec
 
 `GET /api/incidents/:id/graph` collects the linked group and returns `rootCandidates`, each with a `score`, a `confidence` (its share among the candidates), the three signals behind it (trace coverage, depth in the dependency chain, how early it opened) and plain-language `reasons`. The drawer shows them under the graph. Links backed by under half of the effect's sampled traces count as coincidence. The graph is cycle-safe and capped at `CAUSAL_GRAPH_MAX_NODES` incidents.
 
-Measured with `npm run eval:root-cause` (in `backend/`): over 200 simulated chaos runs the top candidate was the injected service **88.5%** of the time (150 runs not used for tuning: 90%), against 25.5% for "the earliest incident wins". These are simulator numbers, not production numbers. A live check through the running Docker stack (`npm run eval:root-cause:live`) got **52 of 52** right when outages were separated by quiet gaps (95% interval 93–100%; one failure at a time, so this is the easy case), but only **3 of 8** when outages overlapped within the 60 s linking window. Algorithm, assumptions, limits and the live results: [docs/root-cause.md](docs/root-cause.md).
+Measured with `npm run eval:root-cause` (in `backend/`): over 200 simulated chaos runs the top candidate was the injected service **90%** of the time (88.5% before item 31's evidence fix), against 25.5% for "the earliest incident wins". With two overlapping outages (`-- --overlap`) each outage's own graph named its root **76%** of the time (44.8% before). These are simulator numbers, not production numbers. Live through the running Docker stack: **51 of 52** one outage at a time (`npm run eval:root-cause:live`; 95% interval 90–100%), and **44 of 48** outages (92%, interval 80–97%) when two overlap within the 60 s linking window (`npm run eval:root-cause:live-overlap`; before the fix 3 of 8). An incident's sampled traces come from errors of its own type, which is what fixed the overlaps. Algorithm, assumptions, limits and the live results: [docs/root-cause.md](docs/root-cause.md).
 
 **This is correlation with a direction, not proof of causation.** It cannot tell a real cascade from two unrelated errors that happened to occur in order on the same trace, and it knows nothing about services missing from `topology.json`.
 
@@ -225,7 +225,7 @@ Socket.IO events pushed to the dashboard: `new-logs` (an array, batched) and `ne
 Stated plainly, because they matter more than the feature list:
 
 - **Root-cause links are correlation, not proof** (see [Root-cause linking](#root-cause-linking)). Coincidental baseline errors that happen to occur in dependency order on one trace can produce a link. Services not in `topology.json` are never linked, and the topology is hand-maintained.
-- **Ranking is hand-weighted and noise-sensitive.** Weights and thresholds were not learned from real incidents, and a routine error burst in a dependency can still be ranked above the real cause (most of the ~12% misses). Accuracy was measured on simulator traffic (52 of 52 live with one failure at a time), and overlapping outages (a second failure within 60 s) mix into one graph and are usually ranked wrong. See [docs/root-cause.md](docs/root-cause.md).
+- **Ranking is hand-weighted and noise-sensitive.** Weights and thresholds were not learned from real incidents, and a routine error burst in a dependency can still be ranked above the real cause (most of the ~10% misses). Accuracy was measured on simulator traffic only. Overlapping outages still share one connected graph; ranking is right for most of them (44 of 48 live), and an outage whose errors all land in incidents another outage already opened gets no graph of its own. See [docs/root-cause.md](docs/root-cause.md).
 - **Links appear a few seconds after an incident opens** (the link delay plus a sweep tick), not instantly.
 - **A database from before topology-aware linking keeps its old links** until cleaned: they can connect incidents that were never related. `npm run cleanup:legacy-links` (in `backend/`) shows what would go; add `-- --apply --backup=DIR` to back them up and delete them (`--restore=FILE` undoes it). The development database was cleaned on 2026-12-09 (43 incidents, 140 links).
 - **The default detector is a fixed threshold** (more than 5 errors per service per 60 s; window state in Redis, so it survives restarts). In this simulator it fires on background noise much of the time: it would have paged for 92.5% of harmless test scenarios.
@@ -250,7 +250,7 @@ Open items with their status are tracked in section 4b of [IMPROVEMENT_PLAN.md](
 The plan's nine phases are done (see the final review at the end of [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md)). The next steps with the most value, in order:
 
 1. **A detector whose threshold routine noise does not cross** (per-service baselines, or grouping errors by type). Letting the model gate the current rule was tried offline and did not cut false pages (92.5% → 92.5%): harmless noise keeps the rule firing longer than any acceptable hold ([docs/ml-evaluation.md](docs/ml-evaluation.md#hybrid-detection-offline-chunk-h1-2026-12-10-no-go)).
-2. **Group overlapping outages before ranking root causes** (live: 3 of 8 correct when two outages overlap).
+2. **Root cause for more than two simultaneous failures,** and for failures that don't follow the call graph (retries, async work); two overlapping outages are handled (44 of 48 live).
 3. **Retrain from analyst feedback** (the False alarm / Real incident buttons already store it).
 4. **Group detector errors by type** rather than by service, and a shared rate limiter for several API instances.
 5. **Integration tests** against real infrastructure (Testcontainers) and a benchmark on a bigger machine.
