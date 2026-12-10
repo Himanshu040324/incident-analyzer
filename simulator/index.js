@@ -105,10 +105,18 @@ async function publishLog(log) {
 // -----------------------------
 // Generate ONE distributed request
 // -----------------------------
-async function generateRequestFlow() {
-  const traceId = generateTraceId(); // every request gets ONE trace id
+// TRACE_PREFIX (optional, for live checks): trace ids become <prefix>f-<uuid> when the request
+// carried the injected failure and <prefix>n-<uuid> otherwise, so a script can tell which
+// outage an incident's evidence came from when two simulators run at once.
+const TRACE_PREFIX = process.env.TRACE_PREFIX || "";
 
-  for (const step of planRequest(graph, Math.random, chaos)) {
+async function generateRequestFlow() {
+  const plan = planRequest(graph, Math.random, chaos);
+  const carried = chaos && plan.some((s) => s.level === "ERROR" && (s.service === chaos.root || s.cascadeFrom));
+  // every request gets ONE trace id
+  const traceId = TRACE_PREFIX ? `${TRACE_PREFIX}${carried ? "f" : "n"}-${generateTraceId()}` : generateTraceId();
+
+  for (const step of plan) {
     const message = step.cascadeFrom ? `Upstream ${step.cascadeFrom} failed` : null;
     await publishLog(generateLog(step.service, step.level, traceId, message));
 

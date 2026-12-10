@@ -317,6 +317,38 @@ describe("buildAlert", () => {
     expect(buildAlert("svc", { message: "m" }, es).traces.map((t) => t.traceId)).toEqual(["t3", "t4", "t5", "t6", "t7"]);
   });
 
+  test("EVIDENCE: traces come from errors of the same type as the one that fired (item 31)", () => {
+    const es = [
+      { time: 1, message: "Upstream payment-service failed", traceId: "u1", level: "ERROR" },
+      { time: 2, message: "Inventory reservation conflict", traceId: "n1", level: "ERROR" },
+      { time: 3, message: "Upstream payment-service failed", traceId: "u2", level: "ERROR" },
+      { time: 4, message: "Order validation failed: invalid SKU", traceId: "n2", level: "ERROR" },
+    ];
+    const a = buildAlert("order-service", { message: "Upstream payment-service failed" }, es);
+    expect(a.traceIds).toEqual(["u1", "u2"]);
+    expect(a.traces.map((t) => t.traceId)).toEqual(["u1", "u2"]);
+    expect(a.count).toBe(4); // the window still counts every error of the service
+  });
+
+  test("EVIDENCE: the type match uses the normalised message (numbers and ids ignored)", () => {
+    const es = [
+      { time: 1, message: "Timeout after 3021ms", traceId: "a", level: "ERROR" },
+      { time: 2, message: "Other thing", traceId: "b", level: "ERROR" },
+      { time: 3, message: "Timeout after 2987ms", traceId: "c", level: "ERROR" },
+    ];
+    expect(buildAlert("s", { message: "Timeout after 15ms" }, es).traceIds).toEqual(["a", "c"]);
+  });
+
+  test("EVIDENCE: still the last five when there are more of the same type", () => {
+    const es = Array.from({ length: 9 }, (_, i) => ({ time: i, message: i % 3 ? "m" : "other", traceId: `t${i}`, level: "ERROR" }));
+    expect(buildAlert("s", { message: "m" }, es).traceIds).toEqual(["t2", "t4", "t5", "t7", "t8"]);
+  });
+
+  test("EVIDENCE: falls back to every entry when none has the firing type", () => {
+    const es = [{ time: 1, message: "x", traceId: "t1", level: "ERROR" }];
+    expect(buildAlert("s", { message: "y" }, es).traceIds).toEqual(["t1"]);
+  });
+
   test("uses the provided timestamp", () => {
     const a = buildAlert("svc", { message: "m" }, entries(["ERROR"]), "2026-01-01T00:00:00.000Z");
     expect(a.timestamp).toBe("2026-01-01T00:00:00.000Z");

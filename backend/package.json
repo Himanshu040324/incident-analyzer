@@ -13,7 +13,8 @@
     "lint": "eslint .",
     "indexer": "node src/apps/indexer.js",
     "detector": "node src/apps/detector.js",
-    "dev": "concurrently -k -n api,indexer,detector -c cyan,green,yellow \"npm:api\" \"npm:indexer\" \"npm:detector\""
+    "dev": "concurrently -k -n api,indexer,detector -c cyan,green,yellow \"npm:api\" \"npm:indexer\" \"npm:detector\"",
+    "eval:root-cause:live-overlap": "node scripts/liveOverlap.js"
   },
   "keywords": [],
   "author": "",

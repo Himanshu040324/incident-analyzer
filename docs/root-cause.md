@@ -8,7 +8,7 @@ The dashboard's graph answers "which incident probably started this?". It is a
 | Input | Where it comes from |
 |-------|---------------------|
 | Service dependency map | `topology.json` (`A dependsOn B` = A calls B). Shared with the simulator. |
-| Incidents | Opened by the detector: more than `ERROR_THRESHOLD` errors from one service within `WINDOW_MS`. Each stores up to 5 sampled traces and when each failed. |
+| Incidents | Opened by the detector: more than `ERROR_THRESHOLD` errors from one service within `WINDOW_MS`. Each stores up to 5 sampled traces and when each failed, taken from errors of the same type as the one that opened it (normalised message; item 31). |
 | Error logs per trace | Elasticsearch, `ERROR`/`CRITICAL` only. |
 
 ## 2. Step 1 — linking (`backend/src/causalCore.js`)
@@ -123,3 +123,41 @@ figure (88.5%) because the offline harness's main failure mode, a routine error 
 did not occur in these 52 runs; it can, so 88.5% remains the more cautious number. What this does **not** cover: overlapping
 outages (live 3/8 above, item 31), failures that do not follow the call graph (retries, async work, partial degradation), and
 services missing from `topology.json`.
+
+## Overlapping outages (item 31, 2026-12-10)
+
+**Problem.** Two outages within the 60 s linking window were ranked wrong most of the time (live 3/8, offline 44.8%).
+
+**Cause.** An incident kept the last 5 errors of its *service* as evidence, whatever their message. An
+"Upstream payment-service failed" incident that opened while order-service was also logging routine errors
+sampled mostly those, so its link to payment-service was weak (below `MIN_LINK_SUPPORT`) and it counted as a root
+itself. With two outages at once, every service's window holds more unrelated errors, so this became the common case.
+
+**Fix.** `buildAlert` samples traces of the same normalised message as the error that fired (all entries if none
+match). The detector window still counts every error of the service, so paging is unchanged.
+
+**Tried and dropped.** Ranking only the opened incident's causal ancestry (what it is linked from, recursively)
+instead of the whole connected graph. Alone it barely helped (44.8% → 48% overlapping) and cost single-outage
+accuracy (88.5% → 82.5%); together with the evidence fix it gave exactly the same results as the fix alone, so the
+simpler change was kept.
+
+**Measured.** An outage counts as correct when the graph of the most downstream incident it opened ranks its own root
+first; an incident belongs to the outage more than half of its sampled traces carried; an outage that opened no
+incident of its own counts as wrong.
+
+| | Before | After | Bar (fixed before the work) |
+|---|---|---|---|
+| Offline, overlapping (`npm run eval:root-cause -- --overlap`, 4 seeds × 50 runs × 2 outages) | 179/400 (44.8%) | **304/400 (76.0%)** | – |
+| Offline, one outage (4 seeds × 50) | 177/200 (88.5%) | **180/200 (90.0%)** | C3: not below 88.5% ✓ |
+| Live, overlapping (`npm run eval:root-cause:live-overlap`, 24 pairs, all 12 ordered service pairs twice, second outage 5–40 s after the first) | 3/8 (older, looser method) | **44/48 (92%, 95% CI 80–97%)** | C1: ≥ 75% ✓ |
+| Live, one outage at a time (`npm run eval:root-cause:live`, 52 runs) | 52/52 | **51/52 (98%, CI 90–100%)** | C2: ≥ 50/52 ✓ |
+
+Live overlapping by broken service: auth 12/12, payment 11/12 (opened no incident of its own once), delivery 11/12
+(blamed on payment once), order 10/12 (blamed on auth and on delivery once each). The live single-outage miss was a
+payment-service outage ranked as delivery-service. Raw data: `docs/benchmark-data/live-overlap-24.jsonl`,
+`docs/benchmark-data/live-root-cause-52-after-item31.jsonl`.
+
+Live scores higher than offline mainly because live almost every outage opened an incident of its own (47 of 48);
+offline 71 of 400 did not (their errors joined incidents that were already open), and those count as wrong. The
+offline numbers stay the cautious ones. Still not covered: three or more simultaneous failures, failures that do not
+follow the call graph, and services missing from `topology.json`.
