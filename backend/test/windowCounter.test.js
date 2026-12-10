@@ -1,5 +1,5 @@
 const RedisMock = require("ioredis-mock");
-const { createWindowCounter, createMemoryWindowStore, createRedisWindowStore, buildAlert } = require("../src/windowCounter");
+const { createWindowCounter, eventTime, createMemoryWindowStore, createRedisWindowStore, buildAlert } = require("../src/windowCounter");
 
 function makeClock(start = 1_000_000) {
   let t = start;
@@ -138,12 +138,7 @@ describe("redis window store: shared, durable state", () => {
   });
 
   test("propagates a Redis failure instead of swallowing it (so Kafka redelivers)", async () => {
-    const broken = {
-      multi: () => ({
-        zremrangebyscore() { return this; }, zadd() { return this; }, zrange() { return this; }, pexpire() { return this; },
-        exec: async () => [[new Error("READONLY")], [null], [null, []], [null]],
-      }),
-    };
+    const broken = { eval: async () => { throw new Error("READONLY"); } };
     const c = createWindowCounter({ store: createRedisWindowStore(broken), windowMs: 1000, threshold: 1 });
     await expect(c.record("svc", err())).rejects.toThrow("READONLY");
   });
@@ -157,6 +152,117 @@ describe("the log's own timestamp travels with each window entry", () => {
       expect(entries[0].timestamp).toBe("2026-12-07T10:00:00.250Z");
     });
   }
+});
+
+// ---- event time (open item 8) ----------------------------------------------------------------
+
+const at = (ms) => new Date(ms).toISOString();
+const T0 = Date.parse("2026-12-10T10:00:00.000Z");
+
+describe.each(Object.keys(stores))("event-time window (%s store)", (storeName) => {
+  // processing clock far AFTER the events: a backlog being read after downtime
+  const make = (opts = {}, clock = makeClock(T0 + 3_600_000)) =>
+    createWindowCounter({ store: stores[storeName](), windowMs: 60000, threshold: 5, now: clock.now, ...opts });
+
+  test("BACKLOG: errors spread over minutes do not burst, however fast they are read", async () => {
+    const c = make(); // processing time never moves: all read in the same instant
+    const results = [];
+    for (let i = 0; i < 20; i++) results.push(await c.record("svc", err({ timestamp: at(T0 + i * 30_000) })));
+    expect(results.map((r) => r.exceeded).every((x) => x === false)).toBe(true);
+    expect(Math.max(...results.map((r) => r.entries.length))).toBe(3); // at most 3 within any 60 s
+  });
+
+  test("a real burst in the backlog still counts as one", async () => {
+    const c = make();
+    let r;
+    for (let i = 0; i < 6; i++) r = await c.record("svc", err({ timestamp: at(T0 + i * 1000) }));
+    expect(r.exceeded).toBe(true);
+    expect(r.time).toBe(T0 + 5000);
+    expect(r.timeSource).toBe("event");
+  });
+
+  test("an out-of-order error inside the window counts", async () => {
+    const c = make({ threshold: 2 });
+    await c.record("svc", err({ timestamp: at(T0 + 10_000) }));
+    await c.record("svc", err({ timestamp: at(T0 + 20_000) }));
+    const r = await c.record("svc", err({ timestamp: at(T0 + 5_000) })); // arrives last, happened first
+    expect(r.late).toBe(false);
+    expect(r.exceeded).toBe(true);
+    expect(r.entries.map((e) => e.time)).toEqual([T0 + 5_000, T0 + 10_000, T0 + 20_000]); // oldest first
+  });
+
+  test("LATE: an error older than the window behind the high-water mark is not added and never fires", async () => {
+    const c = make({ threshold: 0 });
+    await c.record("svc", err({ timestamp: at(T0 + 120_000) }));
+    const r = await c.record("svc", err({ timestamp: at(T0) }));
+    expect(r.late).toBe(true);
+    expect(r.exceeded).toBe(false);
+    expect(r.entries).toHaveLength(1);
+  });
+
+  test("the window boundary is inclusive at exactly windowMs behind the mark", async () => {
+    const c = make({ threshold: 9 });
+    await c.record("svc", err({ timestamp: at(T0 + 60_000) }));
+    const r = await c.record("svc", err({ timestamp: at(T0) }));
+    expect(r.late).toBe(false);
+    expect(r.entries).toHaveLength(2);
+  });
+
+  test("a newer error prunes entries that fell out of the window", async () => {
+    const c = make({ threshold: 9 });
+    await c.record("svc", err({ timestamp: at(T0) }));
+    await c.record("svc", err({ timestamp: at(T0 + 30_000) }));
+    const r = await c.record("svc", err({ timestamp: at(T0 + 75_000) }));
+    expect(r.entries.map((e) => e.time)).toEqual([T0 + 30_000, T0 + 75_000]);
+  });
+
+  test("the high-water mark is per service", async () => {
+    const c = make({ threshold: 9 });
+    await c.record("a", err({ timestamp: at(T0 + 600_000) }));
+    const r = await c.record("b", err({ timestamp: at(T0) }));
+    expect(r.late).toBe(false);
+  });
+
+  test("FUTURE: a timestamp ahead of the clock is clamped, so it can't silence the service", async () => {
+    const clock = makeClock(T0);
+    const c = make({ threshold: 1, maxFutureSkewMs: 5000 }, clock);
+    const future = await c.record("svc", err({ timestamp: at(T0 + 3_600_000) })); // one bad clock, an hour ahead
+    expect(future.time).toBe(T0 + 5000);
+    expect(future.timeSource).toBe("clamped");
+    const r = await c.record("svc", err({ timestamp: at(T0 + 100) })); // honest clocks keep counting
+    expect(r.late).toBe(false);
+    expect(r.exceeded).toBe(true);
+  });
+
+  test("a missing or unparseable timestamp falls back to processing time", async () => {
+    const c = make({ threshold: 9 }, makeClock(T0));
+    expect((await c.record("svc", err())).timeSource).toBe("processing");
+    const r = await c.record("svc", err({ timestamp: "not a date" }));
+    expect(r.timeSource).toBe("processing");
+    expect(r.time).toBe(T0);
+  });
+
+  test("IDEMPOTENT with event time: a redelivered message keeps one entry at the same time", async () => {
+    const c = make({ threshold: 9 });
+    const m = err({ id: "2-55", timestamp: at(T0 + 1234) });
+    await c.record("svc", m);
+    const r = await c.record("svc", m);
+    expect(r.entries).toHaveLength(1);
+    expect(r.entries[0].time).toBe(T0 + 1234);
+  });
+});
+
+describe("eventTime", () => {
+  test.each([
+    ["an ISO timestamp", "2026-12-10T10:00:01.000Z", { time: T0 + 1000, source: "event" }],
+    ["undefined", undefined, { time: T0, source: "processing" }],
+    ["a number (not a string)", 12345, { time: T0, source: "processing" }],
+    ["garbage", "yesterday-ish", { time: T0, source: "processing" }],
+    ["just inside the skew", "2026-12-10T10:00:05.000Z", { time: T0 + 5000, source: "event" }],
+    ["past the skew", "2026-12-10T10:00:05.001Z", { time: T0 + 5000, source: "clamped" }],
+  ])("%s", (_, ts, expected) => {
+    expect(eventTime(ts, T0, 5000)).toEqual(expected);
+  });
 });
 
 describe("buildAlert", () => {

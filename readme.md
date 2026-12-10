@@ -146,7 +146,7 @@ Elasticsearch needs a minute to become ready on first start.
 ## Tests and CI
 
 ```bash
-cd backend && npm test        # Jest: 365 tests (no infrastructure needed)
+cd backend && npm test        # Jest: 400 tests (no infrastructure needed)
 cd backend && npm run lint
 cd simulator && npm test      # request planner, scenarios, dataset generator (38 tests)
 cd ml && python -m pytest -q tests   # features, serving, metrics, time-to-first-flag (60 tests)
@@ -230,7 +230,7 @@ Stated plainly, because they matter more than the feature list:
 - **A database from before topology-aware linking keeps its old links** until cleaned: they can connect incidents that were never related. `npm run cleanup:legacy-links` (in `backend/`) shows what would go; add `-- --apply --backup=DIR` to back them up and delete them (`--restore=FILE` undoes it). The development database was cleaned on 2026-12-09 (43 incidents, 140 links).
 - **The default detector is a fixed threshold** (more than 5 errors per service per 60 s; window state in Redis, so it survives restarts). In this simulator it fires on background noise much of the time: it would have paged for 92.5% of harmless test scenarios.
 - **A recurrence that arrives while the first alert is still being saved** is only counted in the Redis suppressed counter, not on the incident.
-- **The detector's window uses processing time, not event time.** After downtime, a backlog is counted as if it all just happened, which can raise a burst of alerts for old errors. Using the logs' own timestamps would fix this.
+- **The detector's window runs on each log's own timestamp** (event time), so a backlog read in seconds after downtime is not mistaken for a burst, and an error older than `DETECTOR_MAX_ALERT_AGE_MS` (5 min) when it would fire is not paged. The window trusts the services' clocks: a timestamp ahead of the detector's clock is clamped to at most `DETECTOR_MAX_FUTURE_SKEW_MS` (5 s) ahead, and an error more than one window behind the newest one seen for its service is ignored as late. Logs without a timestamp fall back to processing time.
 - **The detector counts all of a service's errors together** and labels the incident with whichever message crossed the threshold (a service with three error messages can open up to three incidents).
 - **Retention deletion has not been observed,** only that the policy is accepted and attached (ILM runs every 10 minutes and the policy waits 7 days). Mongo incidents never expire.
 - **Verified live, with gaps.** Run against real Kafka/Elasticsearch/Redis/Mongo: live feed, DLQ routing, an Elasticsearch outage with zero lost offsets, backlog drain after a restart, 3 indexers each owning one partition, clean SIGTERM shutdown in the containers. A clean-machine build is checked on every push (CI job `compose-smoke`: fresh runner, `docker compose up --build`, then a simulated outage must open an incident). Not verified: several detector instances at once.
@@ -252,7 +252,7 @@ The plan's nine phases are done (see the final review at the end of [IMPROVEMENT
 1. **Hybrid detection:** let the rule page at once and use the model only to suppress or confirm. v2's row precision (0.98) suits that role better than paging on its own.
 2. **Group overlapping outages before ranking root causes** (live: 3 of 8 correct when two outages overlap).
 3. **Retrain from analyst feedback** (the False alarm / Real incident buttons already store it).
-4. **Event-time windows** in the detector, and a shared rate limiter for several API instances.
+4. **Group detector errors by type** rather than by service, and a shared rate limiter for several API instances.
 5. **Integration tests** against real infrastructure (Testcontainers) and a benchmark on a bigger machine.
 
 ## License

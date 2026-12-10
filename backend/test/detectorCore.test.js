@@ -33,6 +33,80 @@ test("the alert records when each trace failed (the log's timestamp, not process
   ]);
 });
 
+describe("event time and stale alerts (open item 8)", () => {
+  const T0 = Date.parse("2026-12-10T10:00:00.000Z");
+  const at = (ms) => new Date(ms).toISOString();
+  function timedSetup({ threshold = 2, nowMs, maxAlertAgeMs = 300000 } = {}) {
+    const processAlert = jest.fn().mockResolvedValue();
+    const logger = { ...silentLogger, info: jest.fn() };
+    const now = () => nowMs.value;
+    const windowCounter = createWindowCounter({ store: createMemoryWindowStore(), windowMs: 60000, threshold, now });
+    const detector = createDetector({ windowCounter, processAlert, logger, maxAlertAgeMs, now });
+    return { detector, processAlert, logger };
+  }
+
+  test("BACKLOG: a burst that is long over is not paged, counted as stale and logged once", async () => {
+    const nowMs = { value: T0 + 3_600_000 }; // the detector is an hour behind
+    const { detector, processAlert, logger } = timedSetup({ nowMs });
+    for (let i = 0; i < 6; i++) await detector.handleMessage(msg(log({ timestamp: at(T0 + i * 100) })));
+    expect(processAlert).not.toHaveBeenCalled();
+    expect(detector.stats.stale).toBe(4); // errors 3..6 would have fired
+    expect(logger.info).toHaveBeenCalledTimes(1);
+  });
+
+  test("BACKLOG: background errors spread over minutes neither page nor count as stale", async () => {
+    const nowMs = { value: T0 + 3_600_000 };
+    const { detector, processAlert } = timedSetup({ nowMs });
+    for (let i = 0; i < 30; i++) await detector.handleMessage(msg(log({ timestamp: at(T0 + i * 40_000) })));
+    expect(processAlert).not.toHaveBeenCalled();
+    expect(detector.stats.stale).toBe(0);
+  });
+
+  test("after catching up, an outage that is still going pages at once", async () => {
+    const nowMs = { value: T0 + 600_000 };
+    const { detector, processAlert } = timedSetup({ nowMs });
+    for (let i = 0; i < 3; i++) await detector.handleMessage(msg(log({ timestamp: at(T0 + i * 100) }))); // old: stale
+    expect(processAlert).not.toHaveBeenCalled();
+    for (let i = 0; i < 3; i++) await detector.handleMessage(msg(log({ timestamp: at(T0 + 599_000 + i * 100) }))); // current
+    expect(processAlert).toHaveBeenCalledTimes(1);
+  });
+
+  test("the alert's timestamp is the triggering error's event time, not processing time", async () => {
+    const nowMs = { value: T0 + 120_000 };
+    const { detector, processAlert } = timedSetup({ nowMs, threshold: 0 });
+    await detector.handleMessage(msg(log({ timestamp: at(T0 + 1500) })));
+    expect(processAlert.mock.calls[0][0].timestamp).toBe(at(T0 + 1500));
+  });
+
+  test("an error just inside the age limit still pages", async () => {
+    const nowMs = { value: T0 + 300_000 };
+    const { detector, processAlert } = timedSetup({ nowMs, threshold: 0 });
+    await detector.handleMessage(msg(log({ timestamp: at(T0) })));
+    expect(processAlert).toHaveBeenCalledTimes(1);
+  });
+
+  test("late errors are counted, and so are errors without a timestamp", async () => {
+    const nowMs = { value: T0 + 200_000 };
+    const { detector } = timedSetup({ nowMs, threshold: 9 });
+    await detector.handleMessage(msg(log({ timestamp: at(T0 + 150_000) })));
+    await detector.handleMessage(msg(log({ timestamp: at(T0) }))); // 150 s behind the mark: late
+    await detector.handleMessage(msg(log())); // no timestamp
+    expect(detector.stats.late).toBe(1);
+    expect(detector.stats.noTimestamp).toBe(1);
+  });
+
+  test("stale applies in ml mode too: the model's yes on an old error is not paged", async () => {
+    const nowMs = { value: T0 + 3_600_000 };
+    const processAlert = jest.fn().mockResolvedValue();
+    const mlClient = { predict: jest.fn().mockResolvedValue({ label: true, probability: 0.99 }), observe: jest.fn() };
+    const windowCounter = createWindowCounter({ store: createMemoryWindowStore(), windowMs: 60000, threshold: 99, now: () => nowMs.value });
+    const detector = createDetector({ windowCounter, processAlert, logger: silentLogger, mode: "ml", mlClient, maxAlertAgeMs: 300000, now: () => nowMs.value });
+    await detector.handleMessage(msg(log({ timestamp: at(T0) })));
+    expect(processAlert).not.toHaveBeenCalled();
+    expect(detector.stats.stale).toBe(1);
+  });
+});
+
 test("a CRITICAL in the window makes the alert CRITICAL", async () => {
   const { detector, processAlert } = setup({ threshold: 1 });
   await detector.handleMessage(msg(log({ level: "CRITICAL" })));

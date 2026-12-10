@@ -122,6 +122,11 @@ const config = Object.freeze({
     mode: oneOf("DETECTOR_MODE", "rule", ["rule", "shadow", "ml"]),
     windowMs: num("WINDOW_MS", 60000),
     errorThreshold: num("ERROR_THRESHOLD", 5),
+    // The window runs on each log's own timestamp. A timestamp further ahead of this process's
+    // clock than this is clamped, so one bad clock cannot push a service's window ahead.
+    maxFutureSkewMs: num("DETECTOR_MAX_FUTURE_SKEW_MS", 5000),
+    // An error older than this when it would fire is not paged (backlog after downtime).
+    maxAlertAgeMs: num("DETECTOR_MAX_ALERT_AGE_MS", 300000),
     dedupTtlSeconds: num("DEDUP_TTL_SECONDS", 300),
   },
 

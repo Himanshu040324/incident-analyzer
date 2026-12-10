@@ -25,6 +25,7 @@ const windowCounter = createWindowCounter({
   store: createRedisWindowStore(redisClient),
   windowMs: config.detector.windowMs,
   threshold: config.detector.errorThreshold,
+  maxFutureSkewMs: config.detector.maxFutureSkewMs,
 });
 
 // The ML service is only contacted in shadow/ml mode; in rule mode no client is built at all.
@@ -47,6 +48,7 @@ const detector = createDetector({
   mode: config.detector.mode,
   mlClient,
   recordDecision: (outcome) => redisClient.hincrby(DECISIONS_KEY, outcome, 1),
+  maxAlertAgeMs: config.detector.maxAlertAgeMs,
 });
 
 // Root-cause linking runs a few seconds after an incident opens (see linkSweeper.js).
@@ -104,7 +106,7 @@ async function run() {
   logger.info(`Detector mode: ${config.detector.mode}${mlClient ? ` (ML service ${config.ml.url}, timeout ${config.ml.timeoutMs} ms)` : ""}`);
   if (mlClient) await mlClient.warmUp(); // never throws; see mlClient.js
   logger.info(
-    `Anomaly detector watching for >${config.detector.errorThreshold} errors / ${config.detector.windowMs / 1000}s per service`,
+    `Anomaly detector watching for >${config.detector.errorThreshold} errors / ${config.detector.windowMs / 1000}s per service (event time; not paging errors older than ${config.detector.maxAlertAgeMs / 1000}s)`,
   );
 
   await consumer.run({

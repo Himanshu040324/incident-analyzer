@@ -90,7 +90,7 @@ async function simulate(runIndex) {
     store: createMemoryWindowStore(),
     windowMs: DETECTOR.windowMs,
     threshold: DETECTOR.threshold,
-    now: () => now,
+    now: () => epoch + now, // same clock as the timestamps below (the window runs on event time)
   });
 
   const incidents = [];
