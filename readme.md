@@ -149,7 +149,7 @@ Elasticsearch needs a minute to become ready on first start.
 cd backend && npm test        # Jest: 400 tests (no infrastructure needed)
 cd backend && npm run lint
 cd simulator && npm test      # request planner, scenarios, dataset generator (38 tests)
-cd ml && python -m pytest -q tests   # features, serving, metrics, time-to-first-flag (60 tests)
+cd ml && python -m pytest -q tests   # features, serving, metrics, time-to-first-flag, hybrid simulation (73 tests)
 cd frontend && npm run lint && npm run build
 ```
 
@@ -249,7 +249,7 @@ Open items with their status are tracked in section 4b of [IMPROVEMENT_PLAN.md](
 
 The plan's nine phases are done (see the final review at the end of [IMPROVEMENT_PLAN.md](IMPROVEMENT_PLAN.md)). The next steps with the most value, in order:
 
-1. **Hybrid detection:** let the rule page at once and use the model only to suppress or confirm. v2's row precision (0.98) suits that role better than paging on its own.
+1. **A detector whose threshold routine noise does not cross** (per-service baselines, or grouping errors by type). Letting the model gate the current rule was tried offline and did not cut false pages (92.5% → 92.5%): harmless noise keeps the rule firing longer than any acceptable hold ([docs/ml-evaluation.md](docs/ml-evaluation.md#hybrid-detection-offline-chunk-h1-2026-12-10-no-go)).
 2. **Group overlapping outages before ranking root causes** (live: 3 of 8 correct when two outages overlap).
 3. **Retrain from analyst feedback** (the False alarm / Real incident buttons already store it).
 4. **Group detector errors by type** rather than by service, and a shared rate limiter for several API instances.

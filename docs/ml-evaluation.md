@@ -219,3 +219,45 @@ warm or cold. The rule needs 4–7 s for those (100% failing) and 21–32 s (30%
 What would likely work next (not done): select on the grid and per-type TTFF together rather than one p95;
 or the hybrid the plan mentions, where the rule pages at once and the model only suppresses or confirms
 (v2's 0.98 row precision suits that role far better than paging on its own).
+
+## Hybrid detection, offline (Chunk H1, 2026-12-10): no-go
+
+**Question** (plan section 7): can the rule page at once and the model only decide whether to *wait*, for at most H
+seconds, keeping the rule's speed and cutting its false pages by at least 40%? **Answer: no, not in this simulator.**
+As the frozen plan says, no detector code was written (H2 and H3 are not done) and `DETECTOR_MODE` stays `rule`.
+
+**What was simulated** (`ml/ttff.py` `Hybrid`, 11 tests in `ml/tests/test_hybrid.py`): per service, in time order.
+When the rule fires: page if the model has no answer (fail open) or scores ≥ τ; otherwise hold, and page at the first
+later error that scores ≥ τ or that comes H or more seconds after the hold began. A row where the rule does not fire
+ends the burst (a hold ends without a page). τ from 14 values plus each model's own threshold, H from
+{10, 15, 20, 30, 45, 60} s, models v1 and v2: 180 settings, chosen on the **validation** split only, then the test
+split, the grid and the fresh seed scored once (`python hybrid_eval.py`, report `ml/reports/hybrid-h1.json`).
+
+**Chosen on validation:** v2, τ = 0.3, H = 10 s (the only kind of setting that kept B1; lowest false pages among them).
+
+| | Rule | v2 alone | **Hybrid** | Bar |
+|---|---|---|---|---|
+| Test: TTFF median / p95 | 0.5 / 29.6 s | 0.9 / 59.9 s | **0.5 / 30.8 s** | B1 ≤ 1.5 / 34.6 s: met |
+| Test: outages never paged | 0 / 40 | 0 / 40 | **0 / 40** | B1: met |
+| Test: false-page rate | 92.5% | 45% | **92.5%** | B2 ≤ 55.5%: **not met** |
+| Fresh seed 2: false-page rate | 100% | 67% | **100%** | B2 ≤ 60%: **not met** |
+| Grid: median / p95 / cells never paged | 1.6 / 26.2 s / 0 | 4.0 s / never / 11 | **3.0 / 33.4 s / 1** | B1 ≤ 2.6 / 31.2 s / 0: **not met** |
+
+**Not met, and not close.** Ignoring the speed bar entirely, the best of all 180 settings on validation still paged
+for 88% of harmless scenarios (rule: 100%). Why, as far as the data shows:
+
+1. **The escalation cap undoes the hold.** In this simulator harmless noise keeps the rule firing for longer than
+   60 s (noisy services, background errors across the whole system). Any H short enough to keep pages fast is shorter
+   than those bursts, so the hold expires and the hybrid pages anyway (test: 308 escalations against 92 bursts that
+   ended during a hold). The model alone pages for 45% because it never escalates; that is also why it is slow.
+   The weakness was named in the plan ("a service that is *always* noisy ... still pages"); it turned out to be most
+   of the noise, not a corner case.
+2. **The worst-case delay is not H when the rule flickers.** At 1 request/s a burst dips under the threshold between
+   errors; each dip ends the hold, the next error starts a new one, so it never reaches H. On the grid a cold service
+   failing 30% of 1 request/s was never paged (rule: 32 s). The guarantee needs the hold to survive short gaps, which
+   would make the false-page problem above worse.
+
+So in this data the trade-off is direct: pages are fast only when the cap is short, and a short cap pages for nearly
+all noise. Doing better would need a detector whose own threshold is not crossed by routine noise (grouping by error
+type, item 8's other half, or a per-service baseline), not a model gating the current rule. Everything here is
+synthetic data; live behaviour was not measured because the offline gate failed first.

@@ -140,6 +140,74 @@ class ScenarioTTFF:
         }
 
 
+# ---------- hybrid detector (plan section 7) ------------------------------------------------
+
+# Why a row was paged by the hybrid detector (0 = not paged)
+PAGED_CONFIRMED, PAGED_ESCALATED, PAGED_ML_UNAVAILABLE, PAGED_CONTINUING = 1, 2, 3, 4
+
+
+class Hybrid:
+    """The rule decides THAT something is wrong; the model only decides whether to WAIT, for at most hold_s.
+
+    Per group (one service; in the datasets one service of one scenario), rows in time order. When the rule
+    fires on a row:
+      - the group already paged in this burst       -> flagged (the page is already out)
+      - the model has no answer (available False)    -> page now (fail open)
+      - probability >= tau                           -> page now ("confirmed")
+      - otherwise hold: no page. The hold starts at the first such row; a later row of the same burst pages
+        as soon as it scores >= tau, or once it is hold_s or more after the hold began ("escalated").
+    A row where the rule does not fire ends the burst: a hold ends without a page (suppressed) and a paged
+    group may page again on its next burst. Decisions are only taken on error rows, like the detector.
+
+    times_s: seconds (any origin); groups: hashable per row; rule: bool per row.
+    """
+
+    def __init__(self, times_s, groups, rule):
+        times_s = np.asarray(times_s, dtype=float)
+        self.times = times_s
+        self.rule = np.asarray(rule, dtype=bool)
+        codes = pd.factorize(pd.Series(list(groups)) if not isinstance(groups, pd.Series) else groups)[0]
+        # one array of row indices per group, in time order (stable for equal times)
+        order = np.lexsort((np.arange(len(times_s)), times_s, codes))
+        bounds = np.flatnonzero(np.diff(codes[order])) + 1
+        self.groups = np.split(order, bounds) if len(order) else []
+
+    def run(self, prob, tau, hold_s, available=None):
+        """Returns (flags bool array, reason int array, counters dict)."""
+        prob = np.asarray(prob, dtype=float)
+        n = len(self.times)
+        avail = np.ones(n, dtype=bool) if available is None else np.asarray(available, dtype=bool)
+        reason = np.zeros(n, dtype=np.int8)
+        held = suppressed = escalated = 0
+        for rows in self.groups:
+            state, hold_start = 0, 0.0  # 0 idle, 1 held, 2 paged
+            for i in rows:
+                if not self.rule[i]:
+                    if state == 1:
+                        suppressed += 1
+                    state = 0
+                    continue
+                if state == 2:
+                    reason[i] = PAGED_CONTINUING
+                elif not avail[i]:
+                    reason[i], state = PAGED_ML_UNAVAILABLE, 2
+                elif prob[i] >= tau:
+                    reason[i], state = PAGED_CONFIRMED, 2
+                else:
+                    if state == 0:
+                        state, hold_start = 1, self.times[i]
+                        held += 1
+                    if self.times[i] - hold_start >= hold_s:
+                        reason[i], state = PAGED_ESCALATED, 2
+                        escalated += 1
+        return reason > 0, reason, {"held": held, "suppressed": suppressed, "escalated": escalated}
+
+
+def dataset_hybrid(df: pd.DataFrame) -> Hybrid:
+    t = (pd.to_datetime(df["timestamp"], utc=True) - pd.Timestamp(0, tz="UTC")).dt.total_seconds().to_numpy()
+    return Hybrid(t, df["scenarioId"].astype(str) + "|" + df["service"].astype(str), rule_flags(df))
+
+
 # ---------- synthetic grid ------------------------------------------------------------------
 
 T0 = datetime(2026, 6, 1, tzinfo=timezone.utc)
