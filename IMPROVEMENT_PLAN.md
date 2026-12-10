@@ -282,7 +282,7 @@ Things found along the way that are **not done yet**. Tick them off when fixed.
 | 5 | [x] (chunk 14: buttons in drawer, key via VITE_API_KEY; list does not refresh until reload) Acknowledge/resolve buttons in the dashboard (with a way to supply the API key) | Only the API can ack/resolve today, so incidents stay open | Chunk 14 |
 | 6 | [x] (gone when the compose recreate reset Elasticsearch; no migration) Delete or migrate the legacy `logs` Elasticsearch index (3,367 docs) | No longer searched and never expires | Chunk 13 |
 | 7 | [ ] Make the rate limiter shared (Redis) | Per-process memory: each API instance has its own budget | When running several API instances (Chunk 13+) |
-| 8 | [ ] Detector window uses processing time and groups by service, not error type | A slow consumer shifts windows; unrelated errors in one service add up | Revisit with the ML classifier (chunks 10–12) |
+| 8 | [~] (2026-12-10: timing half done, see section 8: the window runs on event time with a per-service high-water mark, late errors are ignored, errors older than 5 min are not paged; offline root cause unchanged at 177/200; grouping by error type stays future work) Detector window uses processing time and groups by service, not error type | A slow consumer shifts windows; unrelated errors in one service add up | Revisit with the ML classifier (chunks 10–12) |
 | 9 | [ ] Replace hand-written validation, headers and limiter with `zod`, `helmet`, `express-rate-limit` (optional) | Cosmetic; current code is tested | Chunk 14, optional |
 | 10 | [x] (2026-12-09: 52 live outages with quiet gaps, 52/52 correct, 95% CI 93-100%, 13/13 per service; overlapping outages stay item 31; see docs/root-cause.md) Re-measure root-cause accuracy on live (Kafka/ES) runs, not just the offline harness | The 88.5% figure is simulator-only | Chunk 14 (benchmarks) |
 | 11 | [~] (per-type results reported in docs/ml-evaluation.md; label noise remains) Early slow-burn rows are labeled `incident` but look like background noise | Label noise at the edges of slow-burn scenarios caps achievable accuracy; report per-type results | Chunk 11 (evaluation) |
@@ -411,3 +411,117 @@ Each goal from section 1 against what the repository shows today. "Met" means th
 
 **Overall:** the project now does what its README says and says what it does not do. Its two weakest claims are the ML classifier (more precise than the rule, but slower to page, so not the default) and root-cause ranking when outages overlap. Both are documented as limits with measurements, which was the point of the plan ("a flashy model with inflated metrics scores lower ... than no model at all").
 
+
+---
+
+## 7. Hybrid detection plan (FROZEN 2026-12-09)
+
+**Why.** The rule pages fast but pages for most harmless bursts (92.5% of noise scenarios in the simulator). The model pages
+far less for noise (45%, v2) but is unsure in the first seconds of a real outage, so it pages late (live median 3–7 s vs ~1 s).
+Hybrid tries to keep the rule's speed and the model's precision.
+
+**Design.** The rule decides *that* something is wrong; the model only decides whether to *wait*, and the wait is capped.
+When the rule fires for a service:
+
+1. **Model unavailable** (timeout, breaker open, error) → page now. Fail open: hybrid is never less safe than the rule.
+2. **Model probability ≥ τ** ("not clearly noise") → page now.
+3. **Probability < τ** → **hold**: no page yet. Each new error of that service is scored again. Page as soon as one scores ≥ τ,
+   or as soon as the rule has kept firing for **H seconds** since the hold began (escalation). If the rule stops firing
+   first, the burst ends without a page (counted as suppressed).
+
+Worst-case extra delay compared with the rule is **H**, by construction. Known weakness, accepted up front: a service that
+is *always* noisy keeps the rule firing, so it escalates after H and still pages. The hold catches short bursts and deploy
+spikes, not chronic noise.
+
+**Chosen on data, not by hand.** τ, H and which model (v1 or v2) are picked on the **validation** split only: τ from a
+grid of probabilities, H from {10, 15, 20, 30, 45, 60} s. The test split, the synthetic grid and the fresh seed are scored once.
+
+**Bar (fixed now, before any result):**
+
+| # | Criterion | Where |
+|---|---|---|
+| B1 | Pages stay fast: median time to first page ≤ rule + 1 s; p95 ≤ rule's p95 + 5 s; no outage the rule pages goes unpaged | test split and grid |
+| B2 | Fewer false pages: false-page rate ≤ 0.6 × the rule's (at least a 40% cut) | test split and fresh seed 2 |
+| B3 | Live: over 20 outages, median time to first page ≤ rule + 1 s with none missed; over 20 min of outage-free traffic, hybrid opens ≤ 0.6 × the incidents the rule opens | running Docker stack |
+
+**Stop rules.** H1 is a gate: if no (model, τ, H) passes B1 and B2, stop there, document the result, and write no
+detector code. If H3 misses B3, the code stays (off by default) and the result is documented. The default detector changes
+from `rule` to `hybrid` only if B1–B3 all pass, **and with the owner's OK**.
+
+### Chunk H1: simulate hybrid offline (no Docker, ~1.5 h)
+1. `ml/ttff.py`: `hybrid_flags(rows, probability, τ, H)`. Per-service hold state with exactly the semantics above. Tests on
+   hand-made sequences: page now, hold then confirm, hold then escalate after H, hold then the burst ends, services isolated.
+2. Select (model, τ, H) on validation: lowest false-page rate subject to B1 measured on validation.
+3. Score test, grid and fresh seed once, against the rule, v1 and v2 alone. Report in `docs/ml-evaluation.md`. **Go / no-go.**
+
+### Chunk H2: the detector mode (no Docker, ~1.5 h; only on "go")
+1. `DETECTOR_MODE=hybrid`, with `HYBRID_MIN_PROB` (τ) and `HYBRID_HOLD_MS` (H) settings, passed through compose.
+2. Hold state per service in memory. A restart forgets a hold, which can only make a page *earlier*: the safe direction. Documented.
+3. The incident records how it was paged: `confirmed` (model agreed), `escalated` (held H s, burst continued) or
+   `ml_unavailable`, plus how long it was held. The drawer shows this in plain words.
+4. Scoreboard counters: held, suppressed, escalated. Shadow and hybrid modes log both the rule's and hybrid's decision
+   per error at debug level, so one live run measures both.
+5. Tests for every path, fail-open, H expiry, hold reset, per-service isolation, and a **parity test**: the same event sequence
+   through the JavaScript detector and the Python simulation must give identical pages, so H1's numbers hold for the real code.
+
+### Chunk H3: live check (Docker ON, ~1 h; only on "go")
+1. Detector in `hybrid` mode with the chosen model, τ and H.
+2. 20 outages (as in 16b): time to first page for rule vs hybrid, both read from the same run's decision log.
+3. 20 minutes of outage-free traffic: incidents the rule would open vs incidents hybrid opened.
+4. Check B3, update docs, README and plan; open the PR. Ask the owner about the default only if everything passes.
+
+**Out of scope:** retraining the model for this role, grouping errors by type, making hybrid the default without the
+owner's OK.
+
+---
+
+## 8. Last scope: items 8, 31 and 16 (FROZEN 2026-12-10)
+
+The project ends after these three. Order: **8 → 16 (section 7: H1, then H2 + H3 only on "go") → 31**. Then the two stale
+doc lines (section 4c's out-of-scope list still names item 32; `docs/benchmarks.md` says ML latency in Docker was never
+measured), CI green on `master`, tag `v1.0`. Nothing else is added.
+
+### Item 8: event-time detector window  *(1 session; a short live check needs Docker)*
+
+**Problem.** The window is scored by *processing* time. After the detector was down, the backlog is read in seconds, so
+errors spread over minutes look like one burst and page; an outage that is long over pages as if it were happening now.
+
+**Design.**
+1. A log's window time is its own `timestamp`. A missing or unparseable timestamp falls back to processing time (counted).
+   A timestamp in the future is clamped to processing time + `DETECTOR_MAX_FUTURE_SKEW_MS` (default 5 s), so one bad
+   clock cannot push the window ahead and silence a service.
+2. Each service's window ends at its **high-water mark**, the latest event time seen for that service. Errors that arrive
+   out of order but inside the window count. An error older than the high-water mark minus the window is **late**: it
+   is not added, never fires the rule, and is counted (`stats.late`).
+3. **Stale alerts are not paged.** If the error that would fire is older than `DETECTOR_MAX_ALERT_AGE_MS` (default
+   5 min) at processing time, no alert is raised in any mode; it is counted (`stats.stale`) and logged once per service.
+   Catching up on a backlog therefore never pages for an outage that is over; one still going pages as soon as the
+   detector reaches its current logs.
+4. Redis keeps one sorted set per service scored by event time; add, high-water mark, prune and read happen in one Lua
+   script, so it stays atomic across detector instances. Redelivery stays idempotent (same member, same score).
+5. Grouping errors by type (the other half of item 8) is **out of scope**: it changes what an incident is and what the
+   model sees.
+
+**Done when:** unit tests cover in-order, out-of-order, late, future-clamped and missing timestamps, the stale-alert
+cut-off and both stores; lint and all tests green. **Live (Docker):** with the simulator running in normal mode, stop
+the detector for 3 minutes and start it again: no incident is opened while it drains the backlog (before the fix this
+is the case the README warns about), and a chaos outage started after the restart still pages within the usual 1–5 s.
+
+### Item 31: overlapping outages  *(about 2 sessions, Docker for the live check)*
+
+**Problem.** Two outages within the 60 s linking window end up in one graph, and ranking picks one root for both
+(live 3/8).
+
+**Design (scope).** A grouping step before ranking: split one connected graph into separate outage groups, using the
+dependency direction and when each incident opened, then rank root candidates inside each group. Retuning the ranking
+weights is out of scope.
+
+**Bar (fixed now):**
+| # | Criterion |
+|---|---|
+| C1 | Live, 20+ overlapping outage pairs: each outage's incident graph names its own injected root in ≥ 75% of outages (from 3/8 = 38%) |
+| C2 | Live, one outage at a time: no regression (≥ 50 of 52, rerun with the same script) |
+| C3 | Offline harness (`npm run eval:root-cause`): top-1 not below 88.5% |
+
+**Stop rule:** at most 2 design attempts. If C1–C3 are not all met, keep the code only if it does no harm (C2, C3 hold)
+and is off by default; document the measured result and stop.
