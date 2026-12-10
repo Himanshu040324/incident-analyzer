@@ -375,7 +375,7 @@ I drive the dashboard with a headless Playwright script kept in the scratchpad (
 > **Status (18, 2026-12-09):** done. Demo recorded (64 s; `ML_TIMEOUT_MS=2000` during recording, see README), README checked line by line (8 stale claims fixed), final review below.
 
 ### What stays out of scope
-Items 7, 18, 19, 21, 22, 25, 31, 32 (documented limits, not fixed here).
+Items 7, 18, 19, 21, 22, 25 (documented limits, not fixed here). Items 31 and 32 were listed here too and were done later (32 on 2026-12-09, 31 in section 8).
 
 ## 5. Expected score impact
 
