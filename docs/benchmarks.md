@@ -52,7 +52,7 @@ Probe: 10 trials, each a new service sends 8 ERROR logs at once; time until `GET
 
 **The `ml` row is not a model measurement.** In that run the detector's first request to the ML service timed out (the model was cold), the circuit breaker opened, and the **rule** raised the incidents. The ML service had scored 188 logs and flagged none of them: a cold service with a burst of 8 identical errors is exactly the case the detection-delay experiment predicts the model misses (`docs/ml-serving.md`, plan items 16–17). So the honest summary is: the rule creates an incident from a burst in about 100 ms end to end; the model, in this setup, would not have created one at all; and the fallback path worked as designed.
 
-Not measured: ML-service request latency inside Docker (it was ~10 ms on the host; the first call in the container exceeded the 300 ms timeout).
+ML-service latency inside Docker was measured later, after the start-up warm-up and thread fixes (chunk 16b, item 33): first `/predict` after a cold restart 21–62 ms (578 ms before), p50 12 ms / p99 82 ms in isolation, ~34 ms per call under full-stack load. See [ml-serving.md](ml-serving.md).
 
 ## Headline numbers (also in the README)
 
