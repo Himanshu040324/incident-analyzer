@@ -84,7 +84,8 @@ function createDetector({
     if (fire) {
       staleLogged.delete(log.service);
       stats.alerts++;
-      const alert = buildAlert(log.service, log, entries);
+      // the incident's first/last-seen times are the error's own time, like the window
+      const alert = buildAlert(log.service, log, entries, new Date(time).toISOString());
       if (prediction) alert.ml = { ...prediction, mode };
       await processAlert(alert);
     }

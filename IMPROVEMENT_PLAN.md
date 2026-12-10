@@ -282,7 +282,7 @@ Things found along the way that are **not done yet**. Tick them off when fixed.
 | 5 | [x] (chunk 14: buttons in drawer, key via VITE_API_KEY; list does not refresh until reload) Acknowledge/resolve buttons in the dashboard (with a way to supply the API key) | Only the API can ack/resolve today, so incidents stay open | Chunk 14 |
 | 6 | [x] (gone when the compose recreate reset Elasticsearch; no migration) Delete or migrate the legacy `logs` Elasticsearch index (3,367 docs) | No longer searched and never expires | Chunk 13 |
 | 7 | [ ] Make the rate limiter shared (Redis) | Per-process memory: each API instance has its own budget | When running several API instances (Chunk 13+) |
-| 8 | [~] (2026-12-10: timing half done, see section 8: the window runs on event time with a per-service high-water mark, late errors are ignored, errors older than 5 min are not paged; offline root cause unchanged at 177/200; grouping by error type stays future work) Detector window uses processing time and groups by service, not error type | A slow consumer shifts windows; unrelated errors in one service add up | Revisit with the ML classifier (chunks 10–12) |
+| 8 | [x] (2026-12-10: timing half done and checked live, see section 8: the window runs on event time with a per-service high-water mark, late errors are ignored, errors older than 5 min are not paged; offline root cause unchanged at 177/200; grouping by error type stays future work) Detector window uses processing time and groups by service, not error type | A slow consumer shifts windows; unrelated errors in one service add up | Revisit with the ML classifier (chunks 10–12) |
 | 9 | [ ] Replace hand-written validation, headers and limiter with `zod`, `helmet`, `express-rate-limit` (optional) | Cosmetic; current code is tested | Chunk 14, optional |
 | 10 | [x] (2026-12-09: 52 live outages with quiet gaps, 52/52 correct, 95% CI 93-100%, 13/13 per service; overlapping outages stay item 31; see docs/root-cause.md) Re-measure root-cause accuracy on live (Kafka/ES) runs, not just the offline harness | The 88.5% figure is simulator-only | Chunk 14 (benchmarks) |
 | 11 | [~] (per-type results reported in docs/ml-evaluation.md; label noise remains) Early slow-burn rows are labeled `incident` but look like background noise | Label noise at the edges of slow-burn scenarios caps achievable accuracy; report per-type results | Chunk 11 (evaluation) |
@@ -506,6 +506,24 @@ errors spread over minutes look like one burst and page; an outage that is long 
 cut-off and both stores; lint and all tests green. **Live (Docker):** with the simulator running in normal mode, stop
 the detector for 3 minutes and start it again: no incident is opened while it drains the backlog (before the fix this
 is the case the README warns about), and a chaos outage started after the restart still pages within the usual 1–5 s.
+
+> **Status (item 8, 2026-12-10):** done. 401 backend tests; offline root cause unchanged (177/200). The alert's
+> timestamp (incident first/last seen) is now the error's event time too. **Live** (Docker, simulator normal mode at
+> 300 ms, detector stopped then started; "pages" = new incidents + recurrences in Mongo; old = image built from `master`):
+>
+> | Down for | Detector | Pages, 45 s live (control) | Pages, 45 s after restart | Incidents opened after restart | Old-error skips logged |
+> |---|---|---|---|---|---|
+> | 3 min | old | 13 | 85 | 10 (5 services, 3 that never page live) | n/a |
+> | 3 min | new | 22 | 90 | 0 | 0 (all errors < 5 min old) |
+> | 7 min | old | 12 | 241 | 0 (all fingerprints already open) | n/a |
+> | 7 min | new | 15 | 135 | 0 | 4 (one per service) |
+>
+> Reading: a detector that never stopped would have fired about control rate × event time covered (new, 7 min:
+> 5 min + 45 s ≈ 115; old: 7 min + 45 s ≈ 125). New stays close to that; old fires about twice as many after 7 min and,
+> after 3 min, opened 10 incidents nobody would have got live. Pages during the catch-up do not drop to zero, because
+> this simulator's background noise crosses the rule's threshold on its own (the 92.5% problem item 16 addresses).
+> A chaos outage on payment-service right after the restart paged in 0.43 s. One run per cell: indicative, not a
+> distribution.
 
 ### Item 31: overlapping outages  *(about 2 sessions, Docker for the live check)*
 

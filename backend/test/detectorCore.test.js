@@ -71,6 +71,13 @@ describe("event time and stale alerts (open item 8)", () => {
     expect(processAlert).toHaveBeenCalledTimes(1);
   });
 
+  test("the alert's timestamp is the triggering error's event time, not processing time", async () => {
+    const nowMs = { value: T0 + 120_000 };
+    const { detector, processAlert } = timedSetup({ nowMs, threshold: 0 });
+    await detector.handleMessage(msg(log({ timestamp: at(T0 + 1500) })));
+    expect(processAlert.mock.calls[0][0].timestamp).toBe(at(T0 + 1500));
+  });
+
   test("an error just inside the age limit still pages", async () => {
     const nowMs = { value: T0 + 300_000 };
     const { detector, processAlert } = timedSetup({ nowMs, threshold: 0 });
